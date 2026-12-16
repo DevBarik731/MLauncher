@@ -11,31 +11,22 @@ A minimalist custom Android launcher built with **Kotlin** and **Jetpack Compose
 
 ## Gestures
 
-- **Swipe Up (Home):** Open the in-window app drawer (preserves system bottom-edge navigation).
-- **Swipe Down / Back / Tap Scrim (App Drawer):** Close the drawer (Back dismisses the keyboard first if open).
-- **Long-Press Empty Home Space:** Open Home Settings (themes, blur sliders, and widget toggles).
-- **Widget Interactions:**
-  - **Artwork Card:** Tap to switch between Day/Date and Digital Clock; long-press to choose artwork.
-  - **Shortcut List & Petal Grid:** Tap to launch an app; long-press a slot to reassign it.
-  - **Greeting Card:** Tap to toggle Greeting / Stats; long-press to rename.
-  - **Screen Time & Battery Capsule:** Tap to open Digital Wellbeing (or Usage Access) and Battery Usage.
-  - **App Drawer Apps:** Tap to launch; long-press for **App Info**.
+- **Swipe Up (Home):** Open the app drawer (preserves bottom-edge system navigation).
+- **Swipe Down / Back / Tap Scrim (App Drawer):** Close the drawer (Back hides the keyboard first).
+- **Long-Press Empty Space (Home):** Open Home Settings.
+- **Tap / Long-Press:**
+  - **Artwork Card:** Toggle Day/Date ↔ Clock · Pick artwork
+  - **Shortcut List & Petal Grid:** Launch app · Reassign slot
+  - **Greeting Card:** Toggle Greeting ↔ Stats · Edit name
+  - **Screen Time & Battery:** Open Digital Wellbeing / Usage Access or Battery Usage
+  - **App Drawer Item:** Launch app · Open **App Info**
 
 ## Features
 
-- **Artwork & Clock Card:** Displays the day and date over a minimalist dusk backdrop or curated artwork (tap to toggle a live digital clock, long-press to pick artwork, rotates hourly).
-- **Screen Time Card:** Shows today's total screen time locally using `UsageStatsManager`, with a tap shortcut to Digital Wellbeing or Usage Access settings.
-- **Minimalist Bento Home Screen:**
-  - **Text Shortcut Column:** 5 customizable lowercase app links.
-  - **Greeting / Stats Card:** Tap to toggle between a greeting and battery/app stats; long-press to edit your name.
-  - **Battery Capsule Widget:** Vertical battery indicator linking to system battery usage.
-  - **Petal Quick Grid:** 2x2 rounded shortcut tiles; long-press any tile or text slot to reassign its app.
-- **Home Settings (Long-Press Empty Space):**
-  - **6 Themes:** Base Dark, Base Light, Dark Coffee, Monochrome, Dynamic Dark, and Dynamic Light (extracted from the device wallpaper).
-  - **Personalization:** Independent Wallpaper Blur and Artwork Blur sliders.
-  - **Widgets:** Show or hide individual Home Screen widgets.
-- **In-Window App Drawer:** Swipe up from the Home screen (preserving system bottom-edge gestures) for a finger-tracked app list with sticky search, deterministic monogram tiles, and long-press **App Info**.
-- **Native Launcher Integration:** Configured with `MAIN` / `HOME` / `DEFAULT` intent filters and backed by **Jetpack DataStore**.
+- **Home Screen Widgets:** Artwork & Clock card (rotates hourly), today's local Screen Time (`UsageStatsManager`), 5 text shortcuts, Greeting/Stats card, Battery capsule, and a 2x2 Petal quick grid.
+- **Home Settings:** Switch between 6 themes (*Base Dark*, *Base Light*, *Dark Coffee*, *Monochrome*, *Dynamic Dark*, and *Dynamic Light*), adjust Wallpaper & Artwork blur (`0–30 dp`), and show/hide individual widgets.
+- **App Drawer:** Finger-tracked in-window list with sticky search and deterministic monogram tiles.
+- **Native Integration:** Standard `MAIN` / `HOME` / `DEFAULT` launcher intent filters backed by **Jetpack DataStore**.
 
 ## Tech Stack
 
