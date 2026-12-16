@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">MLauncher</string>
+    <string name="set_default_home">Set as Default Launcher</string>
+    <string name="search_apps_hint">Search apps</string>
+    <string name="all_apps">All Apps</string>
+    <string name="no_apps_found">No matching apps</string>
+    <string name="app_info">App Info</string>
+    <string name="choose_app_for_slot">Choose app for shortcut</string>
+    <string name="edit_greeting_name">Edit greeting name</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="toggle_clock_view">Toggle clock view</string>
+</resources>

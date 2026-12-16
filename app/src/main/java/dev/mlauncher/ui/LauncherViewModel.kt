@@ -1,0 +1,321 @@
+package dev.mlauncher.ui
+
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import dev.mlauncher.data.apps.AppCatalogFilters
+import dev.mlauncher.data.apps.AppInfo
+import dev.mlauncher.data.apps.HomeDefaultsResolver
+import dev.mlauncher.data.apps.InstalledAppsRepository
+import dev.mlauncher.data.prefs.HeroArtworkPreset
+import dev.mlauncher.data.prefs.HomeSlotGroup
+import dev.mlauncher.data.prefs.LauncherPreferencesRepository
+import dev.mlauncher.data.system.BatteryStatus
+import dev.mlauncher.data.system.DeviceStatusProvider
+import dev.mlauncher.ui.home.components.DrawerAppItem
+import dev.mlauncher.ui.home.components.DrawerTypographicStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+@Immutable
+data class SlotPickerTarget(
+    val group: HomeSlotGroup,
+    val index: Int,
+)
+
+private data class HomeOverlayState(
+    val isDefaultLauncher: Boolean = true,
+    val statusMessage: String? = null,
+)
+
+private data class DrawerOverlayState(
+    val isOpen: Boolean = false,
+    val slotPickerTarget: SlotPickerTarget? = null,
+)
+
+private data class HomeSurfacePrefsSlice(
+    val textListAppKeys: List<String>,
+    val petalAppKeys: List<String>,
+    val showWallpaperScrim: Boolean,
+    val scrimOpacity: Float,
+    val showBatteryStatsCard: Boolean,
+    val greetingName: String,
+)
+
+@Immutable
+data class HeroCardUiState(
+    val artworkPreset: HeroArtworkPreset = HeroArtworkPreset.MINIMAL_DUSK,
+    val showClockView: Boolean = false,
+)
+
+@Immutable
+data class HomeUiState(
+    val textListApps: List<AppInfo> = emptyList(),
+    val petalApps: List<AppInfo> = emptyList(),
+    val totalAppCount: Int = 0,
+    val showWallpaperScrim: Boolean = true,
+    val scrimOpacity: Float = 0.92f,
+    val showBatteryStatsCard: Boolean = false,
+    val greetingName: String = "friend",
+    val batteryStatus: BatteryStatus = BatteryStatus(),
+    val isDefaultLauncher: Boolean = true,
+    val statusMessage: String? = null,
+)
+
+@Immutable
+data class DrawerUiState(
+    val filteredApps: List<DrawerAppItem> = emptyList(),
+    val isOpen: Boolean = false,
+    val slotPickerTarget: SlotPickerTarget? = null,
+)
+
+class LauncherViewModel(
+    private val appsRepository: InstalledAppsRepository,
+    private val preferencesRepository: LauncherPreferencesRepository,
+    private val deviceStatusProvider: DeviceStatusProvider,
+) : ViewModel() {
+
+    private val homeOverlayState = MutableStateFlow(HomeOverlayState())
+    private val drawerOverlayState = MutableStateFlow(DrawerOverlayState())
+    private val _heroCardUiState = MutableStateFlow(HeroCardUiState())
+    val heroCardUiState: StateFlow<HeroCardUiState> = _heroCardUiState
+    private var hasHeroInteraction = false
+    private val _searchQuery = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _searchQuery
+
+    private val installedAppsFlow = appsRepository.observeInstalledApps()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val allDrawerItemsFlow = installedAppsFlow
+        .map { apps ->
+            apps.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+                .map(DrawerTypographicStyle::toDrawerItem)
+        }
+        .flowOn(Dispatchers.Default)
+
+    private val homeSurfacePrefsFlow = preferencesRepository.preferences
+        .map { prefs ->
+            HomeSurfacePrefsSlice(
+                textListAppKeys = prefs.textListAppKeys,
+                petalAppKeys = prefs.petalAppKeys,
+                showWallpaperScrim = prefs.showWallpaperScrim,
+                scrimOpacity = prefs.scrimOpacity,
+                showBatteryStatsCard = prefs.showBatteryStatsCard,
+                greetingName = prefs.greetingName,
+            )
+        }
+        .distinctUntilChanged()
+
+    val homeUiState: StateFlow<HomeUiState> = combine(
+        installedAppsFlow,
+        homeSurfacePrefsFlow,
+        deviceStatusProvider.observeBatteryStatus(),
+        homeOverlayState,
+    ) { apps, prefs, battery, overlay ->
+        HomeUiState(
+            textListApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.textListAppKeys).take(5),
+            petalApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.petalAppKeys).take(4),
+            totalAppCount = apps.size,
+            showWallpaperScrim = prefs.showWallpaperScrim,
+            scrimOpacity = prefs.scrimOpacity,
+            showBatteryStatsCard = prefs.showBatteryStatsCard,
+            greetingName = prefs.greetingName,
+            batteryStatus = battery,
+            isDefaultLauncher = overlay.isDefaultLauncher,
+            statusMessage = overlay.statusMessage,
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = HomeUiState(),
+        )
+
+    val drawerUiState: StateFlow<DrawerUiState> = combine(
+        allDrawerItemsFlow,
+        _searchQuery,
+        drawerOverlayState,
+    ) { items, rawQuery, drawer ->
+        val query = rawQuery.trim()
+        val filtered = if (query.isEmpty()) {
+            items
+        } else {
+            items.filter { item ->
+                item.app.label.contains(query, ignoreCase = true) ||
+                    item.app.packageName.contains(query, ignoreCase = true)
+            }
+        }
+        DrawerUiState(
+            filteredApps = filtered,
+            isOpen = drawer.isOpen,
+            slotPickerTarget = drawer.slotPickerTarget,
+        )
+    }
+        .flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = DrawerUiState(),
+        )
+
+    init {
+        viewModelScope.launch {
+            val persisted = preferencesRepository.preferences.first()
+            if (!hasHeroInteraction) {
+                _heroCardUiState.value = HeroCardUiState(
+                    artworkPreset = persisted.heroArtworkPreset,
+                    showClockView = persisted.showClockInHeroCard,
+                )
+            }
+        }
+        viewModelScope.launch {
+            val initialApps = appsRepository.observeInstalledApps().first { it.isNotEmpty() }
+            val seeded = HomeDefaultsResolver.seedFromInstalled(initialApps)
+            preferencesRepository.seedInitialHomeLayoutIfNeeded(
+                textListKeys = seeded.textListKeys,
+                petalKeys = seeded.petalKeys,
+            )
+        }
+    }
+
+    fun onLauncherResumed(isDefault: Boolean) {
+        homeOverlayState.update { it.copy(isDefaultLauncher = isDefault) }
+    }
+
+    fun openAppSheet() {
+        _searchQuery.value = ""
+        drawerOverlayState.update {
+            it.copy(isOpen = true, slotPickerTarget = null)
+        }
+    }
+
+    fun openSlotPicker(group: HomeSlotGroup, index: Int) {
+        _searchQuery.value = ""
+        drawerOverlayState.update {
+            it.copy(
+                isOpen = true,
+                slotPickerTarget = SlotPickerTarget(group, index),
+            )
+        }
+    }
+
+    fun closeAppSheet() {
+        _searchQuery.value = ""
+        drawerOverlayState.update {
+            it.copy(isOpen = false, slotPickerTarget = null)
+        }
+    }
+
+    fun requestCloseAppSheet() {
+        drawerOverlayState.update {
+            it.copy(isOpen = false)
+        }
+    }
+
+    fun onDrawerCloseSettled() {
+        if (!drawerOverlayState.value.isOpen) {
+            _searchQuery.value = ""
+            drawerOverlayState.update {
+                it.copy(slotPickerTarget = null)
+            }
+        }
+    }
+
+    fun updateSearchQuery(query: String) {
+        _searchQuery.value = query
+    }
+
+    fun onAppSelectedInSheet(app: AppInfo) {
+        val target = drawerOverlayState.value.slotPickerTarget
+        if (target != null) {
+            viewModelScope.launch {
+                preferencesRepository.assignSlotApp(target.group, target.index, app.stableKey)
+            }
+            requestCloseAppSheet()
+        } else {
+            launchApp(app)
+        }
+    }
+
+    fun launchApp(app: AppInfo) {
+        appsRepository.launchApp(app)
+            .onFailure {
+                homeOverlayState.update { it.copy(statusMessage = "Unable to launch ${app.label}") }
+            }
+        if (drawerOverlayState.value.isOpen) {
+            requestCloseAppSheet()
+        }
+    }
+
+    fun openAppInfo(app: AppInfo) {
+        appsRepository.openAppInfo(app)
+            .onFailure {
+                homeOverlayState.update { it.copy(statusMessage = "Unable to open info for ${app.label}") }
+            }
+    }
+
+    fun toggleHeroCardMode() {
+        hasHeroInteraction = true
+        var nextShowClock = false
+        _heroCardUiState.update { current ->
+            nextShowClock = !current.showClockView
+            current.copy(showClockView = nextShowClock)
+        }
+        viewModelScope.launch {
+            preferencesRepository.setShowClockInHeroCard(nextShowClock)
+        }
+    }
+
+    fun setHeroArtworkPreset(preset: HeroArtworkPreset) {
+        hasHeroInteraction = true
+        _heroCardUiState.update { it.copy(artworkPreset = preset) }
+        viewModelScope.launch {
+            preferencesRepository.setHeroArtworkPreset(preset)
+        }
+    }
+
+    fun toggleGreetingCardMode() {
+        viewModelScope.launch {
+            preferencesRepository.toggleGreetingCardMode()
+        }
+    }
+
+    fun setGreetingName(name: String) {
+        viewModelScope.launch {
+            preferencesRepository.setGreetingName(name)
+        }
+    }
+
+    fun clearStatusMessage() {
+        homeOverlayState.update { it.copy(statusMessage = null) }
+    }
+
+    class Factory(
+        private val appsRepository: InstalledAppsRepository,
+        private val preferencesRepository: LauncherPreferencesRepository,
+        private val deviceStatusProvider: DeviceStatusProvider,
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return LauncherViewModel(
+                appsRepository = appsRepository,
+                preferencesRepository = preferencesRepository,
+                deviceStatusProvider = deviceStatusProvider,
+            ) as T
+        }
+    }
+}
