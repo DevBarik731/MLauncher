@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Resources
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
 import android.text.format.DateFormat
 import android.util.LruCache
 import androidx.annotation.DrawableRes
@@ -45,6 +47,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
@@ -53,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +72,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.mlauncher.R
 import dev.mlauncher.data.prefs.HeroArtworkPreset
 import dev.mlauncher.data.system.HomeDateFormatter
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 import dev.mlauncher.ui.theme.MLauncherPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -74,6 +80,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @DrawableRes
 private fun presetDrawableRes(preset: HeroArtworkPreset): Int? = when (preset) {
@@ -96,9 +103,20 @@ private fun presetDrawableRes(preset: HeroArtworkPreset): Int? = when (preset) {
 }
 
 private object HeroArtworkBitmapCache {
+    private data class BlurredKey(
+        @DrawableRes val resId: Int,
+        val radiusDp: Int,
+    )
+
     private val cache = LruCache<Int, ImageBitmap>(8)
+    private val blurredCache = LruCache<BlurredKey, ImageBitmap>(6)
 
     fun getCached(@DrawableRes resId: Int): ImageBitmap? = cache.get(resId)
+
+    fun getCachedBlurred(@DrawableRes resId: Int, radiusDp: Int): ImageBitmap? {
+        if (radiusDp <= 0) return cache.get(resId)
+        return blurredCache.get(BlurredKey(resId, radiusDp))
+    }
 
     suspend fun load(resources: Resources, @DrawableRes resId: Int): ImageBitmap? {
         cache.get(resId)?.let { return it }
@@ -107,6 +125,105 @@ private object HeroArtworkBitmapCache {
             val bitmap = decodeSampled(resources, resId) ?: return@withContext null
             cache.put(resId, bitmap)
             bitmap
+        }
+    }
+
+    suspend fun loadBlurred(resources: Resources, @DrawableRes resId: Int, radiusDp: Int): ImageBitmap? {
+        if (radiusDp <= 0) return load(resources, resId)
+        val key = BlurredKey(resId, radiusDp)
+        blurredCache.get(key)?.let { return it }
+        val base = load(resources, resId) ?: return null
+        return withContext(Dispatchers.Default) {
+            blurredCache.get(key)?.let { return@withContext it }
+            val blurred = blurScaledBitmap(base, radiusDp)
+            blurredCache.put(key, blurred)
+            blurred
+        }
+    }
+
+    private fun blurScaledBitmap(source: ImageBitmap, radiusDp: Int): ImageBitmap {
+        val srcBitmap = source.asAndroidBitmap()
+        val downW = (srcBitmap.width / 4).coerceAtLeast(64)
+        val downH = (srcBitmap.height / 4).coerceAtLeast(64)
+        val scaled = Bitmap.createScaledBitmap(srcBitmap, downW, downH, true)
+
+        val radiusPx = (radiusDp * 0.25f * 0.75f).roundToInt().coerceIn(1, 24)
+        val w = scaled.width
+        val h = scaled.height
+        val pixels = IntArray(w * h)
+        scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+        val scratch = IntArray(w * h)
+        repeat(2) {
+            boxBlurPass(pixels, scratch, w, h, radiusPx, horizontal = true)
+            boxBlurPass(scratch, pixels, w, h, radiusPx, horizontal = false)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(pixels, 0, w, 0, 0, w, h)
+        if (scaled !== srcBitmap) scaled.recycle()
+        out.prepareToDraw()
+        return out.asImageBitmap()
+    }
+
+    private fun boxBlurPass(
+        src: IntArray,
+        dst: IntArray,
+        w: Int,
+        h: Int,
+        radius: Int,
+        horizontal: Boolean,
+    ) {
+        val span = radius * 2 + 1
+        if (horizontal) {
+            for (y in 0 until h) {
+                val rowOffset = y * w
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (dx in -radius..radius) {
+                    val c = src[rowOffset + dx.coerceIn(0, w - 1)]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (x in 0 until w) {
+                    dst[rowOffset + x] = (0xFF shl 24) or
+                        ((rSum / span) shl 16) or
+                        ((gSum / span) shl 8) or
+                        (bSum / span)
+                    val outIdx = rowOffset + (x - radius).coerceIn(0, w - 1)
+                    val inIdx = rowOffset + (x + radius + 1).coerceIn(0, w - 1)
+                    val outC = src[outIdx]
+                    val inC = src[inIdx]
+                    rSum += ((inC ushr 16) and 0xFF) - ((outC ushr 16) and 0xFF)
+                    gSum += ((inC ushr 8) and 0xFF) - ((outC ushr 8) and 0xFF)
+                    bSum += (inC and 0xFF) - (outC and 0xFF)
+                }
+            }
+        } else {
+            for (x in 0 until w) {
+                var rSum = 0
+                var gSum = 0
+                var bSum = 0
+                for (dy in -radius..radius) {
+                    val c = src[dy.coerceIn(0, h - 1) * w + x]
+                    rSum += (c ushr 16) and 0xFF
+                    gSum += (c ushr 8) and 0xFF
+                    bSum += c and 0xFF
+                }
+                for (y in 0 until h) {
+                    dst[y * w + x] = (0xFF shl 24) or
+                        ((rSum / span) shl 16) or
+                        ((gSum / span) shl 8) or
+                        (bSum / span)
+                    val outIdx = (y - radius).coerceIn(0, h - 1) * w + x
+                    val inIdx = (y + radius + 1).coerceIn(0, h - 1) * w + x
+                    val outC = src[outIdx]
+                    val inC = src[inIdx]
+                    rSum += ((inC ushr 16) and 0xFF) - ((outC ushr 16) and 0xFF)
+                    gSum += ((inC ushr 8) and 0xFF) - ((outC ushr 8) and 0xFF)
+                    bSum += (inC and 0xFF) - (outC and 0xFF)
+                }
+            }
         }
     }
 
@@ -136,6 +253,7 @@ private object HeroArtworkBitmapCache {
 fun HeroArtworkCard(
     artworkPreset: HeroArtworkPreset,
     showClockView: Boolean,
+    artworkBlurDp: Float = 0f,
     onToggleMode: () -> Unit,
     onSelectArtworkPreset: (HeroArtworkPreset) -> Unit,
     modifier: Modifier = Modifier,
@@ -152,7 +270,10 @@ fun HeroArtworkCard(
                     onLongClick = { menuExpanded = true },
                 ),
         ) {
-            HeroArtworkBackdrop(preset = artworkPreset)
+            HeroArtworkBackdrop(
+                preset = artworkPreset,
+                artworkBlurDp = artworkBlurDp,
+            )
 
             Box(
                 modifier = Modifier
@@ -301,9 +422,10 @@ private fun ClockArtworkOverlay() {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    ClockColonDot(color = MLauncherPalette.PastelCoral)
-                    ClockColonDot(color = MLauncherPalette.PastelBlue)
-                    ClockColonDot(color = MLauncherPalette.PastelLavender)
+                    val dots = LocalMLauncherPalette.current.clockDotColors
+                    ClockColonDot(color = dots[0])
+                    ClockColonDot(color = dots[1])
+                    ClockColonDot(color = dots[2])
                 }
 
                 Text(
@@ -352,38 +474,75 @@ private fun ClockColonDot(color: Color) {
 }
 
 @Composable
-private fun HeroArtworkBackdrop(preset: HeroArtworkPreset) {
+private fun HeroArtworkBackdrop(
+    preset: HeroArtworkPreset,
+    artworkBlurDp: Float,
+) {
     val resources = LocalContext.current.resources
+    val clampedBlurDp = artworkBlurDp.coerceIn(0f, 30f)
+    val effectiveBlurDp = clampedBlurDp * 0.25f
+    val useGpuBlur = effectiveBlurDp > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val useCpuBlurFallback = effectiveBlurDp > 0f && Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+    val blurRadiusInt = clampedBlurDp.roundToInt()
+    val backdropModifier = if (useGpuBlur) {
+        Modifier
+            .fillMaxSize()
+            .blur(radius = effectiveBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
+    } else {
+        Modifier.fillMaxSize()
+    }
 
-    Crossfade(
-        targetState = preset,
-        animationSpec = tween(durationMillis = 160),
-        label = "hero_artwork_preset",
-    ) { targetPreset ->
-        val drawableRes = presetDrawableRes(targetPreset)
-        if (drawableRes == null) {
-            MinimalDuskArtwork()
-        } else {
-            // Read synchronously from cache when drawableRes changes so cached switches start on frame 0.
-            var decodedBitmap by remember(drawableRes) {
-                mutableStateOf(HeroArtworkBitmapCache.getCached(drawableRes))
-            }
-            LaunchedEffect(drawableRes) {
-                if (decodedBitmap == null) {
-                    decodedBitmap = HeroArtworkBitmapCache.load(resources, drawableRes)
-                }
-            }
-
-            val loaded = decodedBitmap
-            if (loaded != null) {
-                Image(
-                    bitmap = loaded,
-                    contentDescription = targetPreset.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+    Box(modifier = backdropModifier) {
+        Crossfade(
+            targetState = preset,
+            animationSpec = tween(durationMillis = 160),
+            label = "hero_artwork_preset",
+        ) { targetPreset ->
+            val drawableRes = presetDrawableRes(targetPreset)
+            if (drawableRes == null) {
                 MinimalDuskArtwork()
+            } else if (useCpuBlurFallback) {
+                var blurredBitmap by remember(drawableRes, blurRadiusInt) {
+                    mutableStateOf(HeroArtworkBitmapCache.getCachedBlurred(drawableRes, blurRadiusInt))
+                }
+                LaunchedEffect(drawableRes, blurRadiusInt) {
+                    if (blurredBitmap == null) {
+                        blurredBitmap = HeroArtworkBitmapCache.loadBlurred(resources, drawableRes, blurRadiusInt)
+                    }
+                }
+                val loaded = blurredBitmap ?: HeroArtworkBitmapCache.getCached(drawableRes)
+                if (loaded != null) {
+                    Image(
+                        bitmap = loaded,
+                        contentDescription = targetPreset.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    MinimalDuskArtwork()
+                }
+            } else {
+                // Read synchronously from cache when drawableRes changes so cached switches start on frame 0.
+                var decodedBitmap by remember(drawableRes) {
+                    mutableStateOf(HeroArtworkBitmapCache.getCached(drawableRes))
+                }
+                LaunchedEffect(drawableRes) {
+                    if (decodedBitmap == null) {
+                        decodedBitmap = HeroArtworkBitmapCache.load(resources, drawableRes)
+                    }
+                }
+
+                val loaded = decodedBitmap
+                if (loaded != null) {
+                    Image(
+                        bitmap = loaded,
+                        contentDescription = targetPreset.displayName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    MinimalDuskArtwork()
+                }
             }
         }
     }

@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.sp
 import dev.mlauncher.R
 import dev.mlauncher.data.system.ScreenTimeFormatter
 import dev.mlauncher.data.system.ScreenTimeState
-import dev.mlauncher.ui.theme.MLauncherPalette
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 
 /**
  * Compact middle-left Screen Time card matching GreetingInfoCard's surface grammar.
@@ -36,6 +36,7 @@ fun ScreenTimeCard(
     onOpenDashboard: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalMLauncherPalette.current
     val formattedDuration = remember(state.totalMinutes) {
         ScreenTimeFormatter.formatMinutes(state.totalMinutes)
     }
@@ -43,7 +44,7 @@ fun ScreenTimeCard(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(MLauncherPalette.SurfaceCard)
+            .background(palette.surfaceCard)
             .clickable {
                 if (state.hasPermission) {
                     onOpenDashboard()
@@ -65,7 +66,7 @@ fun ScreenTimeCard(
                     lineHeight = 14.sp,
                     letterSpacing = 1.2.sp,
                 ),
-                color = MLauncherPalette.TextSecondary,
+                color = palette.textSecondary,
                 maxLines = 1,
             )
 
@@ -81,7 +82,7 @@ fun ScreenTimeCard(
                         letterSpacing = (-0.5).sp,
                         fontFeatureSettings = "tnum",
                     ),
-                    color = MLauncherPalette.TextPrimary,
+                    color = palette.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -93,7 +94,7 @@ fun ScreenTimeCard(
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = MLauncherPalette.PastelLavender,
+                    color = palette.accentPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )

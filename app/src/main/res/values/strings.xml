@@ -12,4 +12,13 @@
     <string name="toggle_clock_view">Toggle clock view</string>
     <string name="screen_time_label">SCREEN TIME</string>
     <string name="grant_usage_access">Tap to grant access</string>
+    <string name="home_settings_title">Home Settings</string>
+    <string name="settings_appearance_heading">APPEARANCE</string>
+    <string name="settings_personalization_heading">PERSONALIZATION</string>
+    <string name="settings_wallpaper_blur_title">Wallpaper Blur</string>
+    <string name="settings_wallpaper_blur_desc">Soften the home screen wallpaper</string>
+    <string name="settings_artwork_blur_title">Artwork Blur</string>
+    <string name="settings_artwork_blur_desc">Blur artwork behind day, date &amp; clock</string>
+    <string name="settings_widgets_heading">WIDGETS</string>
+    <string name="navigate_back">Back</string>
 </resources>

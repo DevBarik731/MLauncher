@@ -24,7 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mlauncher.data.apps.AppInfo
 import dev.mlauncher.data.apps.HomeDefaultsResolver
-import dev.mlauncher.ui.theme.MLauncherPalette
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 
 private val PetalShapes = listOf(
     RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 24.dp, bottomEnd = 6.dp),
@@ -43,6 +43,8 @@ fun PetalQuickGrid(
     onReassignSlot: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalMLauncherPalette.current
+
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -55,7 +57,8 @@ fun PetalQuickGrid(
         ) {
             PetalSlotTile(
                 app = apps.getOrNull(0),
-                color = MLauncherPalette.PetalSlotAccents[0],
+                color = palette.petalSlotAccents[0],
+                inkColor = palette.petalSlotInks[0],
                 shape = PetalShapes[0],
                 onLaunch = { apps.getOrNull(0)?.let(onLaunchApp) },
                 onLongClick = { onReassignSlot(0) },
@@ -65,7 +68,8 @@ fun PetalQuickGrid(
             )
             PetalSlotTile(
                 app = apps.getOrNull(1),
-                color = MLauncherPalette.PetalSlotAccents[1],
+                color = palette.petalSlotAccents[1],
+                inkColor = palette.petalSlotInks[1],
                 shape = PetalShapes[1],
                 onLaunch = { apps.getOrNull(1)?.let(onLaunchApp) },
                 onLongClick = { onReassignSlot(1) },
@@ -83,7 +87,8 @@ fun PetalQuickGrid(
         ) {
             PetalSlotTile(
                 app = apps.getOrNull(2),
-                color = MLauncherPalette.PetalSlotAccents[2],
+                color = palette.petalSlotAccents[2],
+                inkColor = palette.petalSlotInks[2],
                 shape = PetalShapes[2],
                 onLaunch = { apps.getOrNull(2)?.let(onLaunchApp) },
                 onLongClick = { onReassignSlot(2) },
@@ -93,7 +98,8 @@ fun PetalQuickGrid(
             )
             PetalSlotTile(
                 app = apps.getOrNull(3),
-                color = MLauncherPalette.PetalSlotAccents[3],
+                color = palette.petalSlotAccents[3],
+                inkColor = palette.petalSlotInks[3],
                 shape = PetalShapes[3],
                 onLaunch = { apps.getOrNull(3)?.let(onLaunchApp) },
                 onLongClick = { onReassignSlot(3) },
@@ -110,6 +116,7 @@ fun PetalQuickGrid(
 private fun PetalSlotTile(
     app: AppInfo?,
     color: Color,
+    inkColor: Color,
     shape: Shape,
     onLaunch: () -> Unit,
     onLongClick: () -> Unit,
@@ -136,7 +143,7 @@ private fun PetalSlotTile(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = 0.6.sp,
             ),
-            color = MLauncherPalette.InkDark,
+            color = inkColor,
         )
     }
 }

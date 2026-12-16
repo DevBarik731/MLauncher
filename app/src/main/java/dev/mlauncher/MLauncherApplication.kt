@@ -5,6 +5,7 @@ import dev.mlauncher.data.apps.InstalledAppsRepository
 import dev.mlauncher.data.prefs.LauncherPreferencesRepository
 import dev.mlauncher.data.system.DeviceStatusProvider
 import dev.mlauncher.data.system.ScreenTimeRepository
+import dev.mlauncher.data.system.WallpaperThemeProvider
 
 class AppContainer(application: Application) {
     val installedAppsRepository: InstalledAppsRepository by lazy {
@@ -18,6 +19,9 @@ class AppContainer(application: Application) {
     }
     val screenTimeRepository: ScreenTimeRepository by lazy {
         ScreenTimeRepository(application)
+    }
+    val wallpaperThemeProvider: WallpaperThemeProvider by lazy {
+        WallpaperThemeProvider(application)
     }
 }
 

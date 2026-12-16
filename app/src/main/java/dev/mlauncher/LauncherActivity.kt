@@ -1,19 +1,29 @@
 package dev.mlauncher
 
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mlauncher.data.system.DefaultLauncherHelper
 import dev.mlauncher.ui.LauncherViewModel
 import dev.mlauncher.ui.home.HomeRoute
+import dev.mlauncher.ui.theme.LauncherThemeCatalog
 import dev.mlauncher.ui.theme.MLauncherTheme
+import kotlin.math.roundToInt
 
 class LauncherActivity : ComponentActivity() {
+
+    private var lastAppliedWallpaperBlurPx: Int = -1
 
     private val viewModel: LauncherViewModel by viewModels {
         val container = (application as MLauncherApplication).container
@@ -22,6 +32,7 @@ class LauncherActivity : ComponentActivity() {
             preferencesRepository = container.preferencesRepository,
             deviceStatusProvider = container.deviceStatusProvider,
             screenTimeRepository = container.screenTimeRepository,
+            wallpaperThemeProvider = container.wallpaperThemeProvider,
         )
     }
 
@@ -39,16 +50,53 @@ class LauncherActivity : ComponentActivity() {
         )
 
         setContent {
-            MLauncherTheme {
+            val themeState by viewModel.themeUiState.collectAsStateWithLifecycle()
+            val wallpaperBlurDp by viewModel.wallpaperBlurDp.collectAsStateWithLifecycle()
+            val palette = remember(themeState.themeMode, themeState.wallpaperSeed) {
+                LauncherThemeCatalog.resolvePalette(
+                    mode = themeState.themeMode,
+                    wallpaperSeed = themeState.wallpaperSeed,
+                )
+            }
+
+            LaunchedEffect(wallpaperBlurDp) {
+                applyWindowWallpaperBlur(wallpaperBlurDp)
+            }
+
+            LaunchedEffect(palette.isDark) {
+                val barStyle = if (palette.isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT,
+                    )
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
+
+            MLauncherTheme(palette = palette) {
                 HomeRoute(
                     homeUiStateFlow = viewModel.homeUiState,
                     heroCardUiStateFlow = viewModel.heroCardUiState,
                     screenTimeStateFlow = viewModel.screenTimeState,
                     drawerUiStateFlow = viewModel.drawerUiState,
+                    themeUiStateFlow = viewModel.themeUiState,
+                    isSettingsOpenFlow = viewModel.isSettingsOpen,
+                    wallpaperBlurDpFlow = viewModel.wallpaperBlurDp,
                     searchQueryFlow = viewModel.searchQuery,
                     onOpenAppSheet = viewModel::openAppSheet,
                     onCloseAppSheet = viewModel::closeAppSheet,
                     onDrawerCloseSettled = viewModel::onDrawerCloseSettled,
+                    onOpenSettings = viewModel::openSettings,
+                    onCloseSettings = viewModel::closeSettings,
+                    onSelectTheme = viewModel::setThemeMode,
+                    onSetWidgetVisibility = viewModel::setWidgetVisibility,
+                    onWallpaperBlurChange = viewModel::setWallpaperBlurDp,
+                    onArtworkBlurChange = viewModel::setArtworkBlurDp,
                     onOpenSlotPicker = viewModel::openSlotPicker,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onAppSelectedInSheet = viewModel::onAppSelectedInSheet,
@@ -93,6 +141,31 @@ class LauncherActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             viewModel.closeAppSheet()
+            viewModel.closeSettings()
         }
+    }
+
+    private fun applyWindowWallpaperBlur(blurDp: Float) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val clampedDp = blurDp.coerceIn(0f, 30f)
+        val effectiveBlurDp = clampedDp * 0.25f
+        val radiusPx = if (effectiveBlurDp <= 0f) {
+            0
+        } else {
+            (effectiveBlurDp * resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
+        }
+        if (radiusPx == lastAppliedWallpaperBlurPx) return
+        lastAppliedWallpaperBlurPx = radiusPx
+
+        val attrs = WindowManager.LayoutParams().apply { copyFrom(window.attributes) }
+        if (radiusPx == 0) {
+            attrs.flags = attrs.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+            attrs.blurBehindRadius = 0
+        } else {
+            attrs.flags = attrs.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            attrs.blurBehindRadius = radiusPx
+            attrs.dimAmount = 0f
+        }
+        window.attributes = attrs
     }
 }

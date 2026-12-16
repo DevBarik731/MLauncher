@@ -10,6 +10,7 @@ data class DrawerAppItem(
     val app: AppInfo,
     val initial: String,
     val tileColor: Color,
+    val colorIndex: Int = 0,
 )
 
 /**
@@ -61,10 +62,12 @@ object DrawerTypographicStyle {
     }
 
     fun toDrawerItem(app: AppInfo): DrawerAppItem {
+        val index = colorIndexForPackage(app.packageName)
         return DrawerAppItem(
             app = app,
             initial = initialLetter(app.label),
-            tileColor = colorForPackage(app.packageName),
+            tileColor = PastelTileColors[index],
+            colorIndex = index,
         )
     }
 }

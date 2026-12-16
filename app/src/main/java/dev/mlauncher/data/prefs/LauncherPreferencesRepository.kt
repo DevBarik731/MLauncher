@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -21,6 +22,59 @@ private val Context.launcherDataStore: DataStore<Preferences> by preferencesData
 enum class HomeSlotGroup {
     TEXT_LIST,
     PETAL_GRID,
+}
+
+enum class LauncherThemeMode(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+) {
+    BASE_DARK("current", "Base Dark", "Minimal dark & pastel"),
+    BASE_LIGHT("light", "Base Light", "Bright minimalist light mode"),
+    DARK_COFFEE("dark_coffee", "Dark Coffee", "Warm espresso & caramel"),
+    MONOCHROME("monochrome", "Monochrome", "Pure black & white grayscale"),
+    DYNAMIC_DARK("dynamic_dark", "Dynamic Dark", "Dark neutral & wallpaper accents"),
+    DYNAMIC_LIGHT("dynamic_light", "Dynamic Light", "Clean white & pastel accents");
+
+    companion object {
+        fun fromId(id: String?): LauncherThemeMode = when (id) {
+            "current", "base_dark" -> BASE_DARK
+            "light", "base_light" -> BASE_LIGHT
+            "dark_coffee" -> DARK_COFFEE
+            "monochrome" -> MONOCHROME
+            "dynamic_wallpaper", "dynamic_dark" -> DYNAMIC_DARK
+            "dynamic_light" -> DYNAMIC_LIGHT
+            else -> BASE_DARK
+        }
+    }
+}
+
+/**
+ * Central registry of configurable Home Screen widgets.
+ * New widgets added here automatically appear in Home Settings and default to visible.
+ */
+enum class HomeWidgetId(
+    val key: String,
+    val title: String,
+    val description: String,
+) {
+    HERO_ARTWORK("hero_artwork", "Artwork & Clock", "Day/date artwork card with tap clock"),
+    SCREEN_TIME("screen_time", "Screen Time", "Today's total device usage card"),
+    TEXT_SHORTCUTS("text_shortcuts", "App Shortcut List", "Five lowercase home app links"),
+    GREETING_CARD("greeting_card", "Greeting & Stats", "Personal greeting or battery summary"),
+    BATTERY_CAPSULE("battery_capsule", "Battery Capsule", "Vertical battery indicator"),
+    PETAL_GRID("petal_grid", "Quick Petal Grid", "2x2 monogram shortcut tiles");
+
+    companion object {
+        fun decodeHidden(keys: Set<String>?): Set<HomeWidgetId> {
+            if (keys.isNullOrEmpty()) return emptySet()
+            return keys.mapNotNull { key -> entries.firstOrNull { it.key == key } }.toSet()
+        }
+
+        fun encodeHidden(widgets: Set<HomeWidgetId>): Set<String> {
+            return widgets.mapTo(LinkedHashSet(widgets.size)) { it.key }
+        }
+    }
 }
 
 enum class HeroArtworkPreset(val id: String, val displayName: String) {
@@ -86,6 +140,10 @@ data class LauncherPreferences(
     val showClockInHeroCard: Boolean = false,
     val showBatteryStatsCard: Boolean = false,
     val greetingName: String = "friend",
+    val themeMode: LauncherThemeMode = LauncherThemeMode.BASE_DARK,
+    val hiddenWidgets: Set<HomeWidgetId> = emptySet(),
+    val wallpaperBlurDp: Float = 0f,
+    val artworkBlurDp: Float = 0f,
 )
 
 /**
@@ -153,6 +211,10 @@ class LauncherPreferencesRepository(
             showClockInHeroCard = prefs[Keys.SHOW_CLOCK_IN_HERO] ?: false,
             showBatteryStatsCard = prefs[Keys.SHOW_BATTERY_STATS] ?: false,
             greetingName = prefs[Keys.GREETING_NAME]?.takeIf { it.isNotBlank() } ?: "friend",
+            themeMode = LauncherThemeMode.fromId(prefs[Keys.THEME_MODE]),
+            hiddenWidgets = HomeWidgetId.decodeHidden(prefs[Keys.HIDDEN_HOME_WIDGETS]),
+            wallpaperBlurDp = (prefs[Keys.WALLPAPER_BLUR_DP] ?: 0f).coerceIn(0f, MAX_BLUR_DP),
+            artworkBlurDp = (prefs[Keys.ARTWORK_BLUR_DP] ?: 0f).coerceIn(0f, MAX_BLUR_DP),
         )
     }
 
@@ -211,6 +273,40 @@ class LauncherPreferencesRepository(
         }
     }
 
+    suspend fun setThemeMode(mode: LauncherThemeMode) {
+        dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.id
+        }
+    }
+
+    suspend fun setWidgetVisibility(widget: HomeWidgetId, visible: Boolean) {
+        dataStore.edit { prefs ->
+            val current = HomeWidgetId.decodeHidden(prefs[Keys.HIDDEN_HOME_WIDGETS]).toMutableSet()
+            if (visible) {
+                current.remove(widget)
+            } else {
+                current.add(widget)
+            }
+            prefs[Keys.HIDDEN_HOME_WIDGETS] = HomeWidgetId.encodeHidden(current)
+        }
+    }
+
+    suspend fun setWallpaperBlurDp(blurDp: Float) {
+        dataStore.edit { prefs ->
+            prefs[Keys.WALLPAPER_BLUR_DP] = blurDp.coerceIn(0f, MAX_BLUR_DP)
+        }
+    }
+
+    suspend fun setArtworkBlurDp(blurDp: Float) {
+        dataStore.edit { prefs ->
+            prefs[Keys.ARTWORK_BLUR_DP] = blurDp.coerceIn(0f, MAX_BLUR_DP)
+        }
+    }
+
+    companion object {
+        const val MAX_BLUR_DP = 30f
+    }
+
     private object Keys {
         val TEXT_LIST_APPS = stringPreferencesKey("text_list_apps")
         val PETAL_APPS = stringPreferencesKey("petal_apps")
@@ -222,5 +318,9 @@ class LauncherPreferencesRepository(
         val SHOW_CLOCK_IN_HERO = booleanPreferencesKey("show_clock_in_hero")
         val SHOW_BATTERY_STATS = booleanPreferencesKey("show_battery_stats")
         val GREETING_NAME = stringPreferencesKey("greeting_name")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val HIDDEN_HOME_WIDGETS = stringSetPreferencesKey("hidden_home_widgets")
+        val WALLPAPER_BLUR_DP = floatPreferencesKey("wallpaper_blur_dp")
+        val ARTWORK_BLUR_DP = floatPreferencesKey("artwork_blur_dp")
     }
 }

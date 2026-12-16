@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -20,7 +21,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import dev.mlauncher.data.system.BatteryStatus
-import dev.mlauncher.ui.theme.MLauncherPalette
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 
 /**
  * Vertical rounded capsule battery indicator with expressive minimal face.
@@ -32,7 +33,9 @@ fun BatteryCapsuleWidget(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalMLauncherPalette.current
     val isLow = batteryStatus.levelPercent <= 20 && !batteryStatus.isCharging
+    val inkColorState = rememberUpdatedState(if (isLow) palette.batteryLowInk else palette.batteryHealthyInk)
     val targetFraction = (batteryStatus.levelPercent / 100f).coerceIn(0.18f, 1f)
 
     val animatedFillState = animateFloatAsState(
@@ -41,11 +44,11 @@ fun BatteryCapsuleWidget(
         label = "battery_fill",
     )
     val trackColorState = animateColorAsState(
-        targetValue = if (isLow) MLauncherPalette.BatteryLowTrack else MLauncherPalette.BatteryHealthyTrack,
+        targetValue = if (isLow) palette.batteryLowTrack else palette.batteryHealthyTrack,
         label = "battery_track",
     )
     val fillColorState = animateColorAsState(
-        targetValue = if (isLow) MLauncherPalette.PastelCoral else MLauncherPalette.BatteryHealthyFill,
+        targetValue = if (isLow) palette.batteryLowFill else palette.batteryHealthyFill,
         label = "battery_fill_color",
     )
 
@@ -82,12 +85,12 @@ fun BatteryCapsuleWidget(
                     val faceCenterX = size.width / 2f
 
                     drawCircle(
-                        color = MLauncherPalette.InkDark,
+                        color = inkColorState.value,
                         radius = eyeRadius,
                         center = Offset(faceCenterX - eyeOffset, faceCenterY - eyeRadius * 0.5f),
                     )
                     drawCircle(
-                        color = MLauncherPalette.InkDark,
+                        color = inkColorState.value,
                         radius = eyeRadius,
                         center = Offset(faceCenterX + eyeOffset, faceCenterY - eyeRadius * 0.5f),
                     )
@@ -103,7 +106,7 @@ fun BatteryCapsuleWidget(
                     mouthPath.quadraticTo(faceCenterX, mouthCurveY, faceCenterX + mouthWidth / 2f, mouthY)
                     drawPath(
                         path = mouthPath,
-                        color = MLauncherPalette.InkDark,
+                        color = inkColorState.value,
                         style = mouthStroke,
                     )
                 }

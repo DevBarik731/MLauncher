@@ -11,15 +11,20 @@ import dev.mlauncher.data.apps.InstalledAppsRepository
 import dev.mlauncher.data.prefs.HeroArtworkPreset
 import dev.mlauncher.data.prefs.HeroArtworkRotator
 import dev.mlauncher.data.prefs.HomeSlotGroup
+import dev.mlauncher.data.prefs.HomeWidgetId
 import dev.mlauncher.data.prefs.LauncherPreferencesRepository
+import dev.mlauncher.data.prefs.LauncherThemeMode
 import dev.mlauncher.data.system.BatteryStatus
 import dev.mlauncher.data.system.DeviceStatusProvider
 import dev.mlauncher.data.system.ScreenTimeRepository
 import dev.mlauncher.data.system.ScreenTimeState
+import dev.mlauncher.data.system.WallpaperColorSeed
+import dev.mlauncher.data.system.WallpaperThemeProvider
 import dev.mlauncher.ui.home.components.DrawerAppItem
 import dev.mlauncher.ui.home.components.DrawerTypographicStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +33,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -67,6 +74,13 @@ data class HeroCardUiState(
     val artworkPreset: HeroArtworkPreset = HeroArtworkPreset.MINIMAL_DUSK,
     val showClockView: Boolean = false,
     val lastRotatedAtMillis: Long = 0L,
+    val artworkBlurDp: Float = 0f,
+)
+
+@Immutable
+data class ThemeUiState(
+    val themeMode: LauncherThemeMode = LauncherThemeMode.BASE_DARK,
+    val wallpaperSeed: WallpaperColorSeed? = null,
 )
 
 @Immutable
@@ -78,6 +92,7 @@ data class HomeUiState(
     val scrimOpacity: Float = 0.92f,
     val showBatteryStatsCard: Boolean = false,
     val greetingName: String = "friend",
+    val hiddenWidgets: Set<HomeWidgetId> = emptySet(),
     val batteryStatus: BatteryStatus = BatteryStatus(),
     val isDefaultLauncher: Boolean = true,
     val statusMessage: String? = null,
@@ -95,17 +110,31 @@ class LauncherViewModel(
     private val preferencesRepository: LauncherPreferencesRepository,
     private val deviceStatusProvider: DeviceStatusProvider,
     private val screenTimeRepository: ScreenTimeRepository,
+    private val wallpaperThemeProvider: WallpaperThemeProvider,
 ) : ViewModel() {
 
     private val homeOverlayState = MutableStateFlow(HomeOverlayState())
     private val drawerOverlayState = MutableStateFlow(DrawerOverlayState())
     private val _heroCardUiState = MutableStateFlow(HeroCardUiState())
     val heroCardUiState: StateFlow<HeroCardUiState> = _heroCardUiState
+    private val _themeMode = MutableStateFlow(LauncherThemeMode.BASE_DARK)
+    private val _hiddenWidgets = MutableStateFlow<Set<HomeWidgetId>>(emptySet())
+    private val _wallpaperBlurDp = MutableStateFlow(0f)
+    val wallpaperBlurDp: StateFlow<Float> = _wallpaperBlurDp
+    private val _isSettingsOpen = MutableStateFlow(false)
+    val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen
+    private var hasThemeInteraction = false
+    private var hasWidgetVisibilityInteraction = false
+    private var hasWallpaperBlurInteraction = false
+    private var hasArtworkBlurInteraction = false
     private var hasHeroInteraction = false
     private var hasInitializedHeroPrefs = false
+    private var wallpaperBlurPersistJob: Job? = null
+    private var artworkBlurPersistJob: Job? = null
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
     private val screenTimeRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val wallpaperRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val installedAppsFlow = appsRepository.observeInstalledApps()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -133,9 +162,10 @@ class LauncherViewModel(
     val homeUiState: StateFlow<HomeUiState> = combine(
         installedAppsFlow,
         homeSurfacePrefsFlow,
+        _hiddenWidgets,
         deviceStatusProvider.observeBatteryStatus(),
         homeOverlayState,
-    ) { apps, prefs, battery, overlay ->
+    ) { apps, prefs, hiddenWidgets, battery, overlay ->
         HomeUiState(
             textListApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.textListAppKeys).take(5),
             petalApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.petalAppKeys).take(4),
@@ -144,6 +174,7 @@ class LauncherViewModel(
             scrimOpacity = prefs.scrimOpacity,
             showBatteryStatsCard = prefs.showBatteryStatsCard,
             greetingName = prefs.greetingName,
+            hiddenWidgets = hiddenWidgets,
             batteryStatus = battery,
             isDefaultLauncher = overlay.isDefaultLauncher,
             statusMessage = overlay.statusMessage,
@@ -186,16 +217,45 @@ class LauncherViewModel(
         )
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    val screenTimeState: StateFlow<ScreenTimeState> = merge(
-        screenTimeRefreshTrigger,
-        flow {
-            while (true) {
-                emit(Unit)
-                delay(60_000L)
-            }
-        },
+    private val wallpaperSeedFlow = merge(
+        wallpaperThemeProvider.observeWallpaperColors(),
+        wallpaperRefreshTrigger.mapLatest { wallpaperThemeProvider.readCurrentSeedNow() },
     )
-        .mapLatest { screenTimeRepository.queryTodayScreenTime() }
+        .flowOn(Dispatchers.IO)
+        .distinctUntilChanged()
+
+    val themeUiState: StateFlow<ThemeUiState> = combine(
+        _themeMode,
+        wallpaperSeedFlow,
+    ) { mode, seed ->
+        ThemeUiState(themeMode = mode, wallpaperSeed = seed)
+    }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ThemeUiState(),
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val screenTimeState: StateFlow<ScreenTimeState> = _hiddenWidgets
+        .map { HomeWidgetId.SCREEN_TIME !in it }
+        .distinctUntilChanged()
+        .flatMapLatest { enabled ->
+            if (!enabled) {
+                flowOf(ScreenTimeState())
+            } else {
+                merge(
+                    screenTimeRefreshTrigger,
+                    flow {
+                        while (true) {
+                            emit(Unit)
+                            delay(60_000L)
+                        }
+                    },
+                ).mapLatest { screenTimeRepository.queryTodayScreenTime() }
+            }
+        }
         .distinctUntilChanged()
         .stateIn(
             scope = viewModelScope,
@@ -207,6 +267,15 @@ class LauncherViewModel(
         viewModelScope.launch {
             val persisted = preferencesRepository.preferences.first()
             val now = System.currentTimeMillis()
+            if (!hasThemeInteraction) {
+                _themeMode.value = persisted.themeMode
+            }
+            if (!hasWidgetVisibilityInteraction) {
+                _hiddenWidgets.value = persisted.hiddenWidgets
+            }
+            if (!hasWallpaperBlurInteraction) {
+                _wallpaperBlurDp.value = persisted.wallpaperBlurDp
+            }
             if (!hasHeroInteraction) {
                 val (resolvedPreset, resolvedRotatedAt) = when {
                     persisted.heroArtworkLastRotatedAtMillis <= 0L -> {
@@ -226,11 +295,20 @@ class LauncherViewModel(
                     }
                     else -> persisted.heroArtworkPreset to persisted.heroArtworkLastRotatedAtMillis
                 }
-                _heroCardUiState.value = HeroCardUiState(
-                    artworkPreset = resolvedPreset,
-                    showClockView = persisted.showClockInHeroCard,
-                    lastRotatedAtMillis = resolvedRotatedAt,
-                )
+                _heroCardUiState.update { current ->
+                    HeroCardUiState(
+                        artworkPreset = resolvedPreset,
+                        showClockView = persisted.showClockInHeroCard,
+                        lastRotatedAtMillis = resolvedRotatedAt,
+                        artworkBlurDp = if (hasArtworkBlurInteraction) {
+                            current.artworkBlurDp
+                        } else {
+                            persisted.artworkBlurDp
+                        },
+                    )
+                }
+            } else if (!hasArtworkBlurInteraction) {
+                _heroCardUiState.update { it.copy(artworkBlurDp = persisted.artworkBlurDp) }
             }
             hasInitializedHeroPrefs = true
         }
@@ -248,6 +326,55 @@ class LauncherViewModel(
         homeOverlayState.update { it.copy(isDefaultLauncher = isDefault) }
         refreshScreenTime()
         checkArtworkRotationIfDue()
+        wallpaperRefreshTrigger.tryEmit(Unit)
+    }
+
+    fun openSettings() {
+        _isSettingsOpen.value = true
+    }
+
+    fun closeSettings() {
+        _isSettingsOpen.value = false
+    }
+
+    fun setThemeMode(mode: LauncherThemeMode) {
+        hasThemeInteraction = true
+        _themeMode.value = mode
+        viewModelScope.launch {
+            preferencesRepository.setThemeMode(mode)
+        }
+    }
+
+    fun setWidgetVisibility(widget: HomeWidgetId, visible: Boolean) {
+        hasWidgetVisibilityInteraction = true
+        _hiddenWidgets.update { current ->
+            if (visible) current - widget else current + widget
+        }
+        viewModelScope.launch {
+            preferencesRepository.setWidgetVisibility(widget, visible)
+        }
+    }
+
+    fun setWallpaperBlurDp(blurDp: Float) {
+        hasWallpaperBlurInteraction = true
+        val clamped = blurDp.coerceIn(0f, LauncherPreferencesRepository.MAX_BLUR_DP)
+        _wallpaperBlurDp.value = clamped
+        wallpaperBlurPersistJob?.cancel()
+        wallpaperBlurPersistJob = viewModelScope.launch {
+            delay(120L)
+            preferencesRepository.setWallpaperBlurDp(clamped)
+        }
+    }
+
+    fun setArtworkBlurDp(blurDp: Float) {
+        hasArtworkBlurInteraction = true
+        val clamped = blurDp.coerceIn(0f, LauncherPreferencesRepository.MAX_BLUR_DP)
+        _heroCardUiState.update { it.copy(artworkBlurDp = clamped) }
+        artworkBlurPersistJob?.cancel()
+        artworkBlurPersistJob = viewModelScope.launch {
+            delay(120L)
+            preferencesRepository.setArtworkBlurDp(clamped)
+        }
     }
 
     fun checkArtworkRotationIfDue() {
@@ -389,6 +516,7 @@ class LauncherViewModel(
         private val preferencesRepository: LauncherPreferencesRepository,
         private val deviceStatusProvider: DeviceStatusProvider,
         private val screenTimeRepository: ScreenTimeRepository,
+        private val wallpaperThemeProvider: WallpaperThemeProvider,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -397,6 +525,7 @@ class LauncherViewModel(
                 preferencesRepository = preferencesRepository,
                 deviceStatusProvider = deviceStatusProvider,
                 screenTimeRepository = screenTimeRepository,
+                wallpaperThemeProvider = wallpaperThemeProvider,
             ) as T
         }
     }

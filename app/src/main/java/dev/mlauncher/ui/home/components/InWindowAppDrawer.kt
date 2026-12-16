@@ -88,7 +88,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mlauncher.R
 import dev.mlauncher.data.apps.AppInfo
 import dev.mlauncher.ui.DrawerUiState
-import dev.mlauncher.ui.theme.MLauncherPalette
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.awaitCancellation
@@ -408,6 +408,7 @@ fun InWindowAppDrawer(
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val palette = LocalMLauncherPalette.current
     val isInteractive = controller.isVisible || drawerState.isOpen
 
     // Reset list scroll position once offscreen so the next open starts cleanly at the top.
@@ -435,13 +436,14 @@ fun InWindowAppDrawer(
     Box(modifier = Modifier.fillMaxSize()) {
         if (isInteractive) {
             // Scrim mounted only while open/dragging; alpha driven strictly in draw phase.
+            val drawerScrimBase = palette.drawerScrimColor
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .drawBehind {
-                        val alpha = (controller.progress * 0.58f).coerceIn(0f, 0.58f)
-                        if (alpha > 0f) {
-                            drawRect(color = Color.Black.copy(alpha = alpha))
+                        val progressAlpha = (controller.progress).coerceIn(0f, 1f)
+                        if (progressAlpha > 0f) {
+                            drawRect(color = drawerScrimBase.copy(alpha = drawerScrimBase.alpha * progressAlpha))
                         }
                     }
                     .clickable(
@@ -453,8 +455,8 @@ fun InWindowAppDrawer(
         }
 
         Surface(
-            color = MLauncherPalette.SurfaceCard,
-            contentColor = MLauncherPalette.TextPrimary,
+            color = palette.surfaceCard,
+            contentColor = palette.textPrimary,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -522,6 +524,7 @@ private fun DrawerHeaderHandle(
     onSearchAction: () -> Unit,
 ) {
     val searchQuery by searchQueryFlow.collectAsStateWithLifecycle()
+    val palette = LocalMLauncherPalette.current
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -545,7 +548,7 @@ private fun DrawerHeaderHandle(
                     .width(36.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(50))
-                    .background(MLauncherPalette.TextSecondary.copy(alpha = 0.45f)),
+                    .background(palette.textSecondary.copy(alpha = 0.45f)),
             )
             Spacer(modifier = Modifier.height(14.dp))
 
@@ -553,7 +556,7 @@ private fun DrawerHeaderHandle(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MLauncherPalette.PastelLavender,
+                    color = palette.accentPrimary,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 12.dp),
@@ -577,7 +580,7 @@ private fun DrawerHeaderHandle(
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = null,
-                    tint = MLauncherPalette.PastelLavender,
+                    tint = palette.accentPrimary,
                 )
             },
             trailingIcon = {
@@ -592,10 +595,15 @@ private fun DrawerHeaderHandle(
             },
             shape = RoundedCornerShape(20.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MLauncherPalette.SurfaceElevated,
-                unfocusedContainerColor = MLauncherPalette.SurfaceElevated,
-                focusedBorderColor = MLauncherPalette.PastelLavender.copy(alpha = 0.6f),
+                focusedContainerColor = palette.surfaceElevated,
+                unfocusedContainerColor = palette.surfaceElevated,
+                focusedBorderColor = palette.accentPrimary.copy(alpha = 0.6f),
                 unfocusedBorderColor = Color.Transparent,
+                focusedTextColor = palette.textPrimary,
+                unfocusedTextColor = palette.textPrimary,
+                focusedPlaceholderColor = palette.textSecondary,
+                unfocusedPlaceholderColor = palette.textSecondary,
+                cursorColor = palette.accentPrimary,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -663,6 +671,11 @@ private fun DrawerAppList(
             base.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
     }
+    val palette = LocalMLauncherPalette.current
+    val tileColors = palette.drawerTilePalette
+    val tileInks = palette.drawerTileInks
+    val textPrimary = palette.textPrimary
+    val textSecondary = palette.textSecondary
     val rowRipple = ripple(bounded = true)
 
     if (apps.isEmpty()) {
@@ -675,7 +688,7 @@ private fun DrawerAppList(
             Text(
                 text = stringResource(R.string.no_apps_found),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MLauncherPalette.TextSecondary,
+                color = textSecondary,
             )
         }
         return
@@ -693,6 +706,9 @@ private fun DrawerAppList(
             contentType = { "app_row" },
         ) { item ->
             val app = item.app
+            val paletteIdx = item.colorIndex % tileColors.size
+            val tileColor = tileColors[paletteIdx]
+            val tileInk = tileInks[paletteIdx]
 
             Box {
                 Row(
@@ -717,7 +733,7 @@ private fun DrawerAppList(
                             .size(38.dp)
                             .drawBehind {
                                 drawRoundRect(
-                                    color = item.tileColor,
+                                    color = tileColor,
                                     cornerRadius = tileCornerRadius,
                                 )
                             },
@@ -726,13 +742,13 @@ private fun DrawerAppList(
                         Text(
                             text = item.initial,
                             style = initialTextStyle,
-                            color = DrawerTypographicStyle.ForegroundInk,
+                            color = tileInk,
                         )
                     }
                     Text(
                         text = app.label,
                         style = labelTextStyle,
-                        color = MLauncherPalette.TextPrimary,
+                        color = textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),

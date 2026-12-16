@@ -1,10 +1,19 @@
 package dev.mlauncher.ui.home
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,10 +59,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,11 +79,14 @@ import dev.mlauncher.data.apps.AppInfo
 import dev.mlauncher.data.prefs.HeroArtworkPreset
 import dev.mlauncher.data.prefs.HeroArtworkRotator
 import dev.mlauncher.data.prefs.HomeSlotGroup
+import dev.mlauncher.data.prefs.HomeWidgetId
+import dev.mlauncher.data.prefs.LauncherThemeMode
 import dev.mlauncher.data.system.BatteryStatus
 import dev.mlauncher.data.system.ScreenTimeState
 import dev.mlauncher.ui.DrawerUiState
 import dev.mlauncher.ui.HeroCardUiState
 import dev.mlauncher.ui.HomeUiState
+import dev.mlauncher.ui.ThemeUiState
 import dev.mlauncher.ui.home.components.BatteryCapsuleWidget
 import dev.mlauncher.ui.home.components.DrawerMotionController
 import dev.mlauncher.ui.home.components.DrawerSettleMath
@@ -79,8 +94,9 @@ import dev.mlauncher.ui.home.components.HeroArtworkCard
 import dev.mlauncher.ui.home.components.InWindowAppDrawer
 import dev.mlauncher.ui.home.components.PetalQuickGrid
 import dev.mlauncher.ui.home.components.ScreenTimeCard
+import dev.mlauncher.ui.home.components.SettingsScreen
 import dev.mlauncher.ui.home.components.detectHomeDrawerOpenGesture
-import dev.mlauncher.ui.theme.MLauncherPalette
+import dev.mlauncher.ui.theme.LocalMLauncherPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
@@ -91,10 +107,19 @@ fun HomeRoute(
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     screenTimeStateFlow: StateFlow<ScreenTimeState>,
     drawerUiStateFlow: StateFlow<DrawerUiState>,
+    themeUiStateFlow: StateFlow<ThemeUiState>,
+    isSettingsOpenFlow: StateFlow<Boolean>,
+    wallpaperBlurDpFlow: StateFlow<Float>,
     searchQueryFlow: StateFlow<String>,
     onOpenAppSheet: () -> Unit,
     onCloseAppSheet: () -> Unit,
     onDrawerCloseSettled: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onCloseSettings: () -> Unit,
+    onSelectTheme: (LauncherThemeMode) -> Unit,
+    onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
+    onWallpaperBlurChange: (Float) -> Unit,
+    onArtworkBlurChange: (Float) -> Unit,
     onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onAppSelectedInSheet: (AppInfo) -> Unit,
@@ -159,6 +184,9 @@ fun HomeRoute(
             heroCardUiStateFlow = heroCardUiStateFlow,
             screenTimeStateFlow = screenTimeStateFlow,
             homeDragModifier = homeDragModifier,
+            isDrawerActiveProvider = { drawerController.isDrawerActive || drawerUiStateFlow.value.isOpen },
+            isSettingsOpenProvider = { isSettingsOpenFlow.value },
+            onOpenSettings = onOpenSettings,
             onOpenSlotPicker = onOpenSlotPicker,
             onLaunchApp = onLaunchApp,
             onToggleHeroCardMode = onToggleHeroCardMode,
@@ -186,6 +214,19 @@ fun HomeRoute(
             onAppSelectedInSheet = onAppSelectedInSheet,
             onOpenAppInfo = onOpenAppInfo,
         )
+
+        SettingsHost(
+            homeUiStateFlow = homeUiStateFlow,
+            heroCardUiStateFlow = heroCardUiStateFlow,
+            themeUiStateFlow = themeUiStateFlow,
+            wallpaperBlurDpFlow = wallpaperBlurDpFlow,
+            isSettingsOpenFlow = isSettingsOpenFlow,
+            onSelectTheme = onSelectTheme,
+            onSetWidgetVisibility = onSetWidgetVisibility,
+            onWallpaperBlurChange = onWallpaperBlurChange,
+            onArtworkBlurChange = onArtworkBlurChange,
+            onClose = onCloseSettings,
+        )
     }
 }
 
@@ -195,6 +236,9 @@ private fun HomeSurface(
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     screenTimeStateFlow: StateFlow<ScreenTimeState>,
     homeDragModifier: Modifier,
+    isDrawerActiveProvider: () -> Boolean,
+    isSettingsOpenProvider: () -> Boolean,
+    onOpenSettings: () -> Unit,
     onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onToggleHeroCardMode: () -> Unit,
@@ -209,14 +253,12 @@ private fun HomeSurface(
     onClearStatusMessage: () -> Unit,
 ) {
     val uiState by homeUiStateFlow.collectAsStateWithLifecycle()
+    val palette = LocalMLauncherPalette.current
+    val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showEditNameDialog by remember { mutableStateOf(false) }
 
-    val scrimAlpha = if (uiState.showWallpaperScrim) {
-        uiState.scrimOpacity
-    } else {
-        0f
-    }
+    val hiddenWidgets = uiState.hiddenWidgets
 
     LaunchedEffect(uiState.statusMessage) {
         val message = uiState.statusMessage ?: return@LaunchedEffect
@@ -232,9 +274,18 @@ private fun HomeSurface(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MLauncherPalette.AmoledBlack.copy(alpha = scrimAlpha))
                 .padding(innerPadding)
-                .then(homeDragModifier),
+                .then(homeDragModifier)
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onLongPress = {
+                            if (!isDrawerActiveProvider() && !isSettingsOpenProvider()) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onOpenSettings()
+                            }
+                        },
+                    )
+                },
         ) {
             Column(
                 modifier = Modifier
@@ -245,7 +296,9 @@ private fun HomeSurface(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (!uiState.isDefaultLauncher) {
-                    SetDefaultHomeBanner(onClick = onRequestDefaultLauncher)
+                    Box(modifier = Modifier.blockEmptyAreaLongPress()) {
+                        SetDefaultHomeBanner(onClick = onRequestDefaultLauncher)
+                    }
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
@@ -257,16 +310,23 @@ private fun HomeSurface(
                 ) {
                     Spacer(modifier = Modifier.weight(0.10f))
 
-                    HeroArtworkCardHost(
-                        heroCardUiStateFlow = heroCardUiStateFlow,
-                        onToggleMode = onToggleHeroCardMode,
-                        onSelectArtworkPreset = onSelectArtworkPreset,
-                        onCheckArtworkRotation = onCheckArtworkRotation,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(1.50f)
-                            .heightIn(min = 190.dp, max = 248.dp),
-                    )
+                    val heroSlotModifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1.50f)
+                        .heightIn(min = 190.dp, max = 248.dp)
+                    if (HomeWidgetId.HERO_ARTWORK !in hiddenWidgets) {
+                        Box(modifier = heroSlotModifier.blockEmptyAreaLongPress()) {
+                            HeroArtworkCardHost(
+                                heroCardUiStateFlow = heroCardUiStateFlow,
+                                onToggleMode = onToggleHeroCardMode,
+                                onSelectArtworkPreset = onSelectArtworkPreset,
+                                onCheckArtworkRotation = onCheckArtworkRotation,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = heroSlotModifier)
+                    }
 
                     Box(
                         modifier = Modifier
@@ -274,12 +334,20 @@ private fun HomeSurface(
                             .weight(0.74f),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        ScreenTimeCardHost(
-                            screenTimeStateFlow = screenTimeStateFlow,
-                            onRequestUsageAccess = onRequestUsageAccess,
-                            onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
-                            modifier = Modifier.fillMaxWidth(0.48f),
-                        )
+                        if (HomeWidgetId.SCREEN_TIME !in hiddenWidgets) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(0.48f)
+                                    .blockEmptyAreaLongPress(),
+                            ) {
+                                ScreenTimeCardHost(
+                                    screenTimeStateFlow = screenTimeStateFlow,
+                                    onRequestUsageAccess = onRequestUsageAccess,
+                                    onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                        }
                     }
 
                     // Asymmetric 2-column bento grid at natural compact height
@@ -289,16 +357,28 @@ private fun HomeSurface(
                             .height(216.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        TextShortcutColumnCard(
-                            apps = uiState.textListApps,
-                            onLaunchApp = onLaunchApp,
-                            onReassignSlot = { index ->
-                                onOpenSlotPicker(HomeSlotGroup.TEXT_LIST, index)
-                            },
+                        Box(
                             modifier = Modifier
                                 .weight(0.43f)
                                 .fillMaxHeight(),
-                        )
+                        ) {
+                            if (HomeWidgetId.TEXT_SHORTCUTS !in hiddenWidgets) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .blockEmptyAreaLongPress(),
+                                ) {
+                                    TextShortcutColumnCard(
+                                        apps = uiState.textListApps,
+                                        onLaunchApp = onLaunchApp,
+                                        onReassignSlot = { index ->
+                                            onOpenSlotPicker(HomeSlotGroup.TEXT_LIST, index)
+                                        },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                        }
 
                         Column(
                             modifier = Modifier
@@ -306,17 +386,29 @@ private fun HomeSurface(
                                 .fillMaxHeight(),
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            GreetingInfoCard(
-                                greetingName = uiState.greetingName,
-                                showStats = uiState.showBatteryStatsCard,
-                                batteryStatus = uiState.batteryStatus,
-                                installedCount = uiState.totalAppCount,
-                                onToggleMode = onToggleGreetingCardMode,
-                                onEditName = { showEditNameDialog = true },
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(0.35f),
-                            )
+                            ) {
+                                if (HomeWidgetId.GREETING_CARD !in hiddenWidgets) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .blockEmptyAreaLongPress(),
+                                    ) {
+                                        GreetingInfoCard(
+                                            greetingName = uiState.greetingName,
+                                            showStats = uiState.showBatteryStatsCard,
+                                            batteryStatus = uiState.batteryStatus,
+                                            installedCount = uiState.totalAppCount,
+                                            onToggleMode = onToggleGreetingCardMode,
+                                            onEditName = { showEditNameDialog = true },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+                                }
+                            }
 
                             Row(
                                 modifier = Modifier
@@ -324,24 +416,48 @@ private fun HomeSurface(
                                     .weight(0.65f),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                BatteryCapsuleWidget(
-                                    batteryStatus = uiState.batteryStatus,
-                                    onClick = onOpenBatterySettings,
+                                Box(
                                     modifier = Modifier
                                         .width(44.dp)
                                         .fillMaxHeight(),
-                                )
+                                ) {
+                                    if (HomeWidgetId.BATTERY_CAPSULE !in hiddenWidgets) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .blockEmptyAreaLongPress(),
+                                        ) {
+                                            BatteryCapsuleWidget(
+                                                batteryStatus = uiState.batteryStatus,
+                                                onClick = onOpenBatterySettings,
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                }
 
-                                PetalQuickGrid(
-                                    apps = uiState.petalApps,
-                                    onLaunchApp = onLaunchApp,
-                                    onReassignSlot = { index ->
-                                        onOpenSlotPicker(HomeSlotGroup.PETAL_GRID, index)
-                                    },
+                                Box(
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight(),
-                                )
+                                ) {
+                                    if (HomeWidgetId.PETAL_GRID !in hiddenWidgets) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .blockEmptyAreaLongPress(),
+                                        ) {
+                                            PetalQuickGrid(
+                                                apps = uiState.petalApps,
+                                                onLaunchApp = onLaunchApp,
+                                                onReassignSlot = { index ->
+                                                    onOpenSlotPicker(HomeSlotGroup.PETAL_GRID, index)
+                                                },
+                                                modifier = Modifier.fillMaxSize(),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -390,6 +506,7 @@ private fun HeroArtworkCardHost(
     HeroArtworkCard(
         artworkPreset = heroState.artworkPreset,
         showClockView = heroState.showClockView,
+        artworkBlurDp = heroState.artworkBlurDp,
         onToggleMode = onToggleMode,
         onSelectArtworkPreset = onSelectArtworkPreset,
         modifier = modifier,
@@ -483,13 +600,67 @@ private fun DrawerSheetHost(
     )
 }
 
+/**
+ * Consumes the initial down event on [PointerEventPass.Main] after child widgets have already
+ * processed it so parent empty-area long-press detection ignores touches inside widgets without
+ * interfering with child clicks, child long-presses, or parent Initial-pass swipe gestures.
+ */
+private fun Modifier.blockEmptyAreaLongPress(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+        down.consume()
+    }
+}
+
+@Composable
+private fun SettingsHost(
+    homeUiStateFlow: StateFlow<HomeUiState>,
+    heroCardUiStateFlow: StateFlow<HeroCardUiState>,
+    themeUiStateFlow: StateFlow<ThemeUiState>,
+    wallpaperBlurDpFlow: StateFlow<Float>,
+    isSettingsOpenFlow: StateFlow<Boolean>,
+    onSelectTheme: (LauncherThemeMode) -> Unit,
+    onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
+    onWallpaperBlurChange: (Float) -> Unit,
+    onArtworkBlurChange: (Float) -> Unit,
+    onClose: () -> Unit,
+) {
+    val isSettingsOpen by isSettingsOpenFlow.collectAsStateWithLifecycle()
+
+    AnimatedVisibility(
+        visible = isSettingsOpen,
+        enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 18 },
+        exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 18 },
+    ) {
+        val homeState by homeUiStateFlow.collectAsStateWithLifecycle()
+        val heroState by heroCardUiStateFlow.collectAsStateWithLifecycle()
+        val themeState by themeUiStateFlow.collectAsStateWithLifecycle()
+        val wallpaperBlurDp by wallpaperBlurDpFlow.collectAsStateWithLifecycle()
+
+        SettingsScreen(
+            selectedTheme = themeState.themeMode,
+            wallpaperSeed = themeState.wallpaperSeed,
+            hiddenWidgets = homeState.hiddenWidgets,
+            wallpaperBlurDp = wallpaperBlurDp,
+            artworkBlurDp = heroState.artworkBlurDp,
+            onSelectTheme = onSelectTheme,
+            onSetWidgetVisibility = onSetWidgetVisibility,
+            onWallpaperBlurChange = onWallpaperBlurChange,
+            onArtworkBlurChange = onArtworkBlurChange,
+            onClose = onClose,
+        )
+    }
+}
+
 @Composable
 private fun SetDefaultHomeBanner(onClick: () -> Unit) {
+    val palette = LocalMLauncherPalette.current
+
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = MLauncherPalette.SurfaceCard,
-        border = BorderStroke(1.dp, MLauncherPalette.PastelLavender.copy(alpha = 0.4f)),
+        color = palette.surfaceCard,
+        border = BorderStroke(1.dp, palette.accentPrimary.copy(alpha = 0.4f)),
     ) {
         Row(
             modifier = Modifier
@@ -501,13 +672,13 @@ private fun SetDefaultHomeBanner(onClick: () -> Unit) {
             Icon(
                 imageVector = Icons.Rounded.Home,
                 contentDescription = null,
-                tint = MLauncherPalette.PastelLavender,
+                tint = palette.accentPrimary,
                 modifier = Modifier.size(16.dp),
             )
             Text(
                 text = stringResource(R.string.set_default_home),
                 style = MaterialTheme.typography.labelMedium,
-                color = MLauncherPalette.TextPrimary,
+                color = palette.textPrimary,
             )
         }
     }
@@ -521,9 +692,11 @@ private fun TextShortcutColumnCard(
     onReassignSlot: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalMLauncherPalette.current
+
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MLauncherPalette.SurfaceCard,
+        color = palette.surfaceCard,
         modifier = modifier,
     ) {
         Column(
@@ -535,7 +708,7 @@ private fun TextShortcutColumnCard(
         ) {
             for (index in 0 until 5) {
                 val app = apps.getOrNull(index)
-                val accent = MLauncherPalette.TextSlotAccents[index % MLauncherPalette.TextSlotAccents.size]
+                val accent = palette.textSlotAccents[index % palette.textSlotAccents.size]
                 val label = app?.label?.lowercase(Locale.getDefault()) ?: "assign +"
 
                 Box(
@@ -557,7 +730,7 @@ private fun TextShortcutColumnCard(
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                         ),
-                        color = if (app != null) accent else MLauncherPalette.TextSecondary,
+                        color = if (app != null) accent else palette.textSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         textAlign = TextAlign.Center,
@@ -579,6 +752,7 @@ private fun GreetingInfoCard(
     onEditName: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalMLauncherPalette.current
     val displayText = if (showStats) {
         val chargeSuffix = if (batteryStatus.isCharging) " · charging" else ""
         "battery ${batteryStatus.levelPercent}%$chargeSuffix.\n$installedCount apps installed."
@@ -589,7 +763,7 @@ private fun GreetingInfoCard(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(24.dp))
-            .background(MLauncherPalette.SurfaceCard)
+            .background(palette.surfaceCard)
             .combinedClickable(
                 onClick = onToggleMode,
                 onLongClick = onEditName,
@@ -603,7 +777,7 @@ private fun GreetingInfoCard(
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
             ),
-            color = MLauncherPalette.TextPrimary.copy(alpha = 0.88f),
+            color = palette.textPrimary.copy(alpha = 0.88f),
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -617,11 +791,14 @@ private fun EditGreetingNameDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
+    val palette = LocalMLauncherPalette.current
     var name by remember { mutableStateOf(initialName) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = MLauncherPalette.SurfaceCard,
+        containerColor = palette.surfaceCard,
+        titleContentColor = palette.textPrimary,
+        textContentColor = palette.textPrimary,
         title = { Text(text = stringResource(R.string.edit_greeting_name)) },
         text = {
             OutlinedTextField(
