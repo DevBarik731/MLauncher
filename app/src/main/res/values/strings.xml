@@ -19,6 +19,11 @@
     <string name="settings_wallpaper_blur_desc">Soften the home screen wallpaper</string>
     <string name="settings_artwork_blur_title">Artwork Blur</string>
     <string name="settings_artwork_blur_desc">Blur artwork behind day, date &amp; clock</string>
+    <string name="settings_dynamic_artwork_heading">DYNAMIC ARTWORK</string>
+    <string name="settings_dynamic_artwork_enable_title">Enable Dynamic Artwork</string>
+    <string name="settings_dynamic_artwork_enable_desc">Automatically rotate artwork on schedule</string>
+    <string name="settings_dynamic_artwork_interval_title">Artwork Change Interval</string>
+    <string name="settings_dynamic_artwork_interval_desc">How often artwork changes automatically</string>
     <string name="settings_widgets_heading">WIDGETS</string>
     <string name="navigate_back">Back</string>
 </resources>

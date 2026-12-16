@@ -120,6 +120,8 @@ fun HomeRoute(
     onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
     onWallpaperBlurChange: (Float) -> Unit,
     onArtworkBlurChange: (Float) -> Unit,
+    onDynamicArtworkEnabledChange: (Boolean) -> Unit,
+    onArtworkIntervalMinutesChange: (Int) -> Unit,
     onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onAppSelectedInSheet: (AppInfo) -> Unit,
@@ -225,6 +227,8 @@ fun HomeRoute(
             onSetWidgetVisibility = onSetWidgetVisibility,
             onWallpaperBlurChange = onWallpaperBlurChange,
             onArtworkBlurChange = onArtworkBlurChange,
+            onDynamicArtworkEnabledChange = onDynamicArtworkEnabledChange,
+            onArtworkIntervalMinutesChange = onArtworkIntervalMinutesChange,
             onClose = onCloseSettings,
         )
     }
@@ -490,14 +494,19 @@ private fun HeroArtworkCardHost(
 ) {
     val heroState by heroCardUiStateFlow.collectAsStateWithLifecycle()
 
-    // Schedule a single suspend until the next hourly rotation boundary; runs in both Date and Clock views.
-    LaunchedEffect(heroState.lastRotatedAtMillis) {
+    // Schedule a single suspend until the next rotation boundary when dynamic artwork is enabled;
+    // runs in both Date and Clock views and reschedules cleanly when interval or state changes.
+    LaunchedEffect(
+        heroState.dynamicArtworkEnabled,
+        heroState.artworkIntervalMinutes,
+        heroState.lastRotatedAtMillis,
+    ) {
+        if (!heroState.dynamicArtworkEnabled) return@LaunchedEffect
         val lastRotated = heroState.lastRotatedAtMillis
         if (lastRotated > 0L) {
-            val remainingMs = (
-                HeroArtworkRotator.ROTATION_INTERVAL_MS -
-                    (System.currentTimeMillis() - lastRotated)
-                ).coerceAtLeast(1_000L)
+            val intervalMs = HeroArtworkRotator.intervalMillis(heroState.artworkIntervalMinutes)
+            val remainingMs = (intervalMs - (System.currentTimeMillis() - lastRotated))
+                .coerceAtLeast(1_000L)
             delay(remainingMs)
             onCheckArtworkRotation()
         }
@@ -623,6 +632,8 @@ private fun SettingsHost(
     onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
     onWallpaperBlurChange: (Float) -> Unit,
     onArtworkBlurChange: (Float) -> Unit,
+    onDynamicArtworkEnabledChange: (Boolean) -> Unit,
+    onArtworkIntervalMinutesChange: (Int) -> Unit,
     onClose: () -> Unit,
 ) {
     val isSettingsOpen by isSettingsOpenFlow.collectAsStateWithLifecycle()
@@ -643,10 +654,14 @@ private fun SettingsHost(
             hiddenWidgets = homeState.hiddenWidgets,
             wallpaperBlurDp = wallpaperBlurDp,
             artworkBlurDp = heroState.artworkBlurDp,
+            dynamicArtworkEnabled = heroState.dynamicArtworkEnabled,
+            artworkIntervalMinutes = heroState.artworkIntervalMinutes,
             onSelectTheme = onSelectTheme,
             onSetWidgetVisibility = onSetWidgetVisibility,
             onWallpaperBlurChange = onWallpaperBlurChange,
             onArtworkBlurChange = onArtworkBlurChange,
+            onDynamicArtworkEnabledChange = onDynamicArtworkEnabledChange,
+            onArtworkIntervalMinutesChange = onArtworkIntervalMinutesChange,
             onClose = onClose,
         )
     }

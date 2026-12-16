@@ -75,6 +75,8 @@ data class HeroCardUiState(
     val showClockView: Boolean = false,
     val lastRotatedAtMillis: Long = 0L,
     val artworkBlurDp: Float = 0f,
+    val dynamicArtworkEnabled: Boolean = true,
+    val artworkIntervalMinutes: Int = HeroArtworkRotator.DEFAULT_INTERVAL_MINUTES,
 )
 
 @Immutable
@@ -127,10 +129,13 @@ class LauncherViewModel(
     private var hasWidgetVisibilityInteraction = false
     private var hasWallpaperBlurInteraction = false
     private var hasArtworkBlurInteraction = false
+    private var hasDynamicArtworkToggleInteraction = false
+    private var hasArtworkIntervalInteraction = false
     private var hasHeroInteraction = false
     private var hasInitializedHeroPrefs = false
     private var wallpaperBlurPersistJob: Job? = null
     private var artworkBlurPersistJob: Job? = null
+    private var artworkIntervalPersistJob: Job? = null
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
     private val screenTimeRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -276,7 +281,18 @@ class LauncherViewModel(
             if (!hasWallpaperBlurInteraction) {
                 _wallpaperBlurDp.value = persisted.wallpaperBlurDp
             }
+            val resolvedDynamicEnabled = if (hasDynamicArtworkToggleInteraction) {
+                _heroCardUiState.value.dynamicArtworkEnabled
+            } else {
+                persisted.dynamicArtworkEnabled
+            }
+            val resolvedIntervalMinutes = if (hasArtworkIntervalInteraction) {
+                _heroCardUiState.value.artworkIntervalMinutes
+            } else {
+                persisted.artworkIntervalMinutes
+            }
             if (!hasHeroInteraction) {
+                val intervalMs = HeroArtworkRotator.intervalMillis(resolvedIntervalMinutes)
                 val (resolvedPreset, resolvedRotatedAt) = when {
                     persisted.heroArtworkLastRotatedAtMillis <= 0L -> {
                         preferencesRepository.setHeroArtworkWithTimestamp(
@@ -285,7 +301,11 @@ class LauncherViewModel(
                         )
                         persisted.heroArtworkPreset to now
                     }
-                    HeroArtworkRotator.isRotationDue(persisted.heroArtworkLastRotatedAtMillis, now) -> {
+                    resolvedDynamicEnabled && HeroArtworkRotator.isRotationDue(
+                        persisted.heroArtworkLastRotatedAtMillis,
+                        now,
+                        intervalMs,
+                    ) -> {
                         val nextPreset = HeroArtworkRotator.pickNextRandom(persisted.heroArtworkPreset)
                         preferencesRepository.setHeroArtworkWithTimestamp(
                             preset = nextPreset,
@@ -305,10 +325,22 @@ class LauncherViewModel(
                         } else {
                             persisted.artworkBlurDp
                         },
+                        dynamicArtworkEnabled = resolvedDynamicEnabled,
+                        artworkIntervalMinutes = resolvedIntervalMinutes,
                     )
                 }
-            } else if (!hasArtworkBlurInteraction) {
-                _heroCardUiState.update { it.copy(artworkBlurDp = persisted.artworkBlurDp) }
+            } else {
+                _heroCardUiState.update { current ->
+                    current.copy(
+                        artworkBlurDp = if (hasArtworkBlurInteraction) {
+                            current.artworkBlurDp
+                        } else {
+                            persisted.artworkBlurDp
+                        },
+                        dynamicArtworkEnabled = resolvedDynamicEnabled,
+                        artworkIntervalMinutes = resolvedIntervalMinutes,
+                    )
+                }
             }
             hasInitializedHeroPrefs = true
         }
@@ -377,11 +409,62 @@ class LauncherViewModel(
         }
     }
 
+    fun setDynamicArtworkEnabled(enabled: Boolean) {
+        hasDynamicArtworkToggleInteraction = true
+        val now = System.currentTimeMillis()
+        var presetToAnchor: HeroArtworkPreset? = null
+        _heroCardUiState.update { current ->
+            val shouldResetAnchor = enabled && (
+                current.lastRotatedAtMillis <= 0L ||
+                    HeroArtworkRotator.isRotationDue(
+                        current.lastRotatedAtMillis,
+                        now,
+                        HeroArtworkRotator.intervalMillis(current.artworkIntervalMinutes),
+                    )
+                )
+            if (shouldResetAnchor) {
+                presetToAnchor = current.artworkPreset
+            }
+            current.copy(
+                dynamicArtworkEnabled = enabled,
+                lastRotatedAtMillis = if (shouldResetAnchor) now else current.lastRotatedAtMillis,
+            )
+        }
+        viewModelScope.launch {
+            preferencesRepository.setDynamicArtworkEnabled(enabled)
+            presetToAnchor?.let { preset ->
+                preferencesRepository.setHeroArtworkWithTimestamp(preset, now)
+            }
+        }
+    }
+
+    fun setArtworkIntervalMinutes(intervalMinutes: Int) {
+        hasArtworkIntervalInteraction = true
+        val normalized = HeroArtworkRotator.normalizeIntervalMinutes(intervalMinutes)
+        val now = System.currentTimeMillis()
+        _heroCardUiState.update {
+            it.copy(
+                artworkIntervalMinutes = normalized,
+                lastRotatedAtMillis = now,
+            )
+        }
+        artworkIntervalPersistJob?.cancel()
+        artworkIntervalPersistJob = viewModelScope.launch {
+            delay(120L)
+            preferencesRepository.setArtworkIntervalMinutes(
+                intervalMinutes = normalized,
+                resetAnchorMillis = now,
+            )
+        }
+    }
+
     fun checkArtworkRotationIfDue() {
         if (!hasInitializedHeroPrefs) return
         val current = _heroCardUiState.value
+        if (!current.dynamicArtworkEnabled) return
         val now = System.currentTimeMillis()
-        if (HeroArtworkRotator.isRotationDue(current.lastRotatedAtMillis, now)) {
+        val intervalMs = HeroArtworkRotator.intervalMillis(current.artworkIntervalMinutes)
+        if (HeroArtworkRotator.isRotationDue(current.lastRotatedAtMillis, now, intervalMs)) {
             val nextPreset = HeroArtworkRotator.pickNextRandom(current.artworkPreset)
             _heroCardUiState.update {
                 it.copy(artworkPreset = nextPreset, lastRotatedAtMillis = now)

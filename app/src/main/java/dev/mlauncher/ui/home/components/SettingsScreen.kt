@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.mlauncher.R
+import dev.mlauncher.data.prefs.HeroArtworkRotator
 import dev.mlauncher.data.prefs.HomeWidgetId
 import dev.mlauncher.data.prefs.LauncherThemeMode
 import dev.mlauncher.data.system.WallpaperColorSeed
@@ -64,10 +65,14 @@ fun SettingsScreen(
     hiddenWidgets: Set<HomeWidgetId>,
     wallpaperBlurDp: Float,
     artworkBlurDp: Float,
+    dynamicArtworkEnabled: Boolean,
+    artworkIntervalMinutes: Int,
     onSelectTheme: (LauncherThemeMode) -> Unit,
     onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
     onWallpaperBlurChange: (Float) -> Unit,
     onArtworkBlurChange: (Float) -> Unit,
+    onDynamicArtworkEnabledChange: (Boolean) -> Unit,
+    onArtworkIntervalMinutesChange: (Int) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -131,6 +136,15 @@ fun SettingsScreen(
                         artworkBlurDp = artworkBlurDp,
                         onWallpaperBlurChange = onWallpaperBlurChange,
                         onArtworkBlurChange = onArtworkBlurChange,
+                    )
+                }
+
+                item(key = "dynamic_artwork_section") {
+                    DynamicArtworkSection(
+                        enabled = dynamicArtworkEnabled,
+                        intervalMinutes = artworkIntervalMinutes,
+                        onEnabledChange = onDynamicArtworkEnabledChange,
+                        onIntervalChange = onArtworkIntervalMinutesChange,
                     )
                 }
 
@@ -456,6 +470,163 @@ private fun BlurSliderRow(
             ),
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun DynamicArtworkSection(
+    enabled: Boolean,
+    intervalMinutes: Int,
+    onEnabledChange: (Boolean) -> Unit,
+    onIntervalChange: (Int) -> Unit,
+) {
+    val palette = LocalMLauncherPalette.current
+    val intervalSteps = HeroArtworkRotator.INTERVAL_STEPS_MINUTES
+    val currentStepIndex = remember(intervalMinutes) {
+        HeroArtworkRotator.intervalIndexForMinutes(intervalMinutes)
+    }
+    val intervalLabel = remember(intervalMinutes) {
+        HeroArtworkRotator.formatInterval(intervalMinutes)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.settings_dynamic_artwork_heading),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.subtleStroke),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onEnabledChange(!enabled) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_dynamic_artwork_enable_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_dynamic_artwork_enable_desc),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textSecondary,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.subtleStroke,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(
+                    color = palette.subtleStroke,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_dynamic_artwork_interval_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_dynamic_artwork_interval_desc),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (enabled) {
+                                palette.accentPrimary.copy(alpha = 0.16f)
+                            } else {
+                                palette.surfaceElevated
+                            },
+                        ) {
+                            Text(
+                                text = intervalLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = if (enabled) palette.accentPrimary else palette.textSecondary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = currentStepIndex.toFloat(),
+                        onValueChange = { raw ->
+                            val nextIndex = raw.roundToInt().coerceIn(0, intervalSteps.lastIndex)
+                            if (nextIndex != currentStepIndex) {
+                                onIntervalChange(intervalSteps[nextIndex])
+                            }
+                        },
+                        valueRange = 0f..intervalSteps.lastIndex.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = palette.accentPrimary,
+                            activeTrackColor = palette.accentPrimary,
+                            inactiveTrackColor = palette.surfaceElevated,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+        }
     }
 }
 

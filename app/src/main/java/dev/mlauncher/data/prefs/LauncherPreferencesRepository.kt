@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -103,15 +104,52 @@ enum class HeroArtworkPreset(val id: String, val displayName: String) {
 }
 
 /**
- * Pure hourly artwork rotation helpers avoiding consecutive repeats.
+ * Pure dynamic artwork rotation helpers avoiding consecutive repeats.
  */
 object HeroArtworkRotator {
-    const val ROTATION_INTERVAL_MS: Long = 60L * 60L * 1000L
+    const val MIN_INTERVAL_MINUTES: Int = 30
+    const val DEFAULT_INTERVAL_MINUTES: Int = 60
+    const val MAX_INTERVAL_MINUTES: Int = 12 * 60
+    const val ROTATION_INTERVAL_MS: Long = DEFAULT_INTERVAL_MINUTES * 60L * 1000L
 
-    fun isRotationDue(lastRotatedAtMillis: Long, nowMillis: Long): Boolean {
+    val INTERVAL_STEPS_MINUTES: List<Int> = listOf(
+        30, 60, 120, 180, 240, 300, 360, 420, 480, 540, 600, 660, 720,
+    )
+
+    fun normalizeIntervalMinutes(minutes: Int): Int {
+        val clamped = minutes.coerceIn(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)
+        return INTERVAL_STEPS_MINUTES.minByOrNull { kotlin.math.abs(it - clamped) }
+            ?: DEFAULT_INTERVAL_MINUTES
+    }
+
+    fun intervalIndexForMinutes(minutes: Int): Int {
+        val normalized = normalizeIntervalMinutes(minutes)
+        return INTERVAL_STEPS_MINUTES.indexOf(normalized).coerceAtLeast(0)
+    }
+
+    fun intervalMillis(intervalMinutes: Int): Long {
+        return normalizeIntervalMinutes(intervalMinutes) * 60L * 1000L
+    }
+
+    fun formatInterval(intervalMinutes: Int): String {
+        val normalized = normalizeIntervalMinutes(intervalMinutes)
+        return if (normalized < 60) {
+            "$normalized min"
+        } else {
+            val hours = normalized / 60
+            val remMinutes = normalized % 60
+            if (remMinutes == 0) "$hours hr" else "$hours hr $remMinutes min"
+        }
+    }
+
+    fun isRotationDue(
+        lastRotatedAtMillis: Long,
+        nowMillis: Long,
+        intervalMillis: Long = ROTATION_INTERVAL_MS,
+    ): Boolean {
         if (lastRotatedAtMillis <= 0L) return false
         if (nowMillis < lastRotatedAtMillis) return false
-        return (nowMillis - lastRotatedAtMillis) >= ROTATION_INTERVAL_MS
+        return (nowMillis - lastRotatedAtMillis) >= intervalMillis.coerceAtLeast(MIN_INTERVAL_MINUTES * 60L * 1000L)
     }
 
     fun pickNextRandom(
@@ -137,6 +175,8 @@ data class LauncherPreferences(
     val scrimOpacity: Float = 0.92f,
     val heroArtworkPreset: HeroArtworkPreset = HeroArtworkPreset.MINIMAL_DUSK,
     val heroArtworkLastRotatedAtMillis: Long = 0L,
+    val dynamicArtworkEnabled: Boolean = true,
+    val artworkIntervalMinutes: Int = HeroArtworkRotator.DEFAULT_INTERVAL_MINUTES,
     val showClockInHeroCard: Boolean = false,
     val showBatteryStatsCard: Boolean = false,
     val greetingName: String = "friend",
@@ -208,6 +248,10 @@ class LauncherPreferencesRepository(
             scrimOpacity = (prefs[Keys.SCRIM_OPACITY] ?: 0.92f).coerceIn(0f, 1f),
             heroArtworkPreset = HeroArtworkPreset.fromId(prefs[Keys.HERO_ARTWORK_PRESET]),
             heroArtworkLastRotatedAtMillis = prefs[Keys.HERO_ARTWORK_ROTATION_AT] ?: 0L,
+            dynamicArtworkEnabled = prefs[Keys.DYNAMIC_ARTWORK_ENABLED] ?: true,
+            artworkIntervalMinutes = HeroArtworkRotator.normalizeIntervalMinutes(
+                prefs[Keys.ARTWORK_INTERVAL_MINUTES] ?: HeroArtworkRotator.DEFAULT_INTERVAL_MINUTES,
+            ),
             showClockInHeroCard = prefs[Keys.SHOW_CLOCK_IN_HERO] ?: false,
             showBatteryStatsCard = prefs[Keys.SHOW_BATTERY_STATS] ?: false,
             greetingName = prefs[Keys.GREETING_NAME]?.takeIf { it.isNotBlank() } ?: "friend",
@@ -250,6 +294,22 @@ class LauncherPreferencesRepository(
         dataStore.edit { prefs ->
             prefs[Keys.HERO_ARTWORK_PRESET] = preset.id
             prefs[Keys.HERO_ARTWORK_ROTATION_AT] = rotatedAtMillis
+        }
+    }
+
+    suspend fun setDynamicArtworkEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.DYNAMIC_ARTWORK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setArtworkIntervalMinutes(intervalMinutes: Int, resetAnchorMillis: Long? = null) {
+        val normalized = HeroArtworkRotator.normalizeIntervalMinutes(intervalMinutes)
+        dataStore.edit { prefs ->
+            prefs[Keys.ARTWORK_INTERVAL_MINUTES] = normalized
+            if (resetAnchorMillis != null) {
+                prefs[Keys.HERO_ARTWORK_ROTATION_AT] = resetAnchorMillis
+            }
         }
     }
 
@@ -315,6 +375,8 @@ class LauncherPreferencesRepository(
         val SCRIM_OPACITY = floatPreferencesKey("scrim_opacity")
         val HERO_ARTWORK_PRESET = stringPreferencesKey("hero_artwork_preset")
         val HERO_ARTWORK_ROTATION_AT = longPreferencesKey("hero_artwork_rotation_at")
+        val DYNAMIC_ARTWORK_ENABLED = booleanPreferencesKey("dynamic_artwork_enabled")
+        val ARTWORK_INTERVAL_MINUTES = intPreferencesKey("artwork_interval_minutes")
         val SHOW_CLOCK_IN_HERO = booleanPreferencesKey("show_clock_in_hero")
         val SHOW_BATTERY_STATS = booleanPreferencesKey("show_battery_stats")
         val GREETING_NAME = stringPreferencesKey("greeting_name")

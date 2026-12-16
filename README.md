@@ -23,8 +23,8 @@ A minimalist custom Android launcher built with **Kotlin** and **Jetpack Compose
 
 ## Features
 
-- **Home Screen Widgets:** Artwork & Clock card (rotates hourly), today's local Screen Time (`UsageStatsManager`), 5 text shortcuts, Greeting/Stats card, Battery capsule, and a 2x2 Petal quick grid.
-- **Home Settings:** Switch between 6 themes (*Base Dark*, *Base Light*, *Dark Coffee*, *Monochrome*, *Dynamic Dark*, and *Dynamic Light*), adjust Wallpaper & Artwork blur (`0–30 dp`), and show/hide individual widgets.
+- **Home Screen Widgets:** Artwork & Clock card (supports scheduled dynamic artwork rotation), today's local Screen Time (`UsageStatsManager`), 5 text shortcuts, Greeting/Stats card, Battery capsule, and a 2x2 Petal quick grid.
+- **Home Settings:** Switch between 6 themes (*Base Dark*, *Base Light*, *Dark Coffee*, *Monochrome*, *Dynamic Dark*, and *Dynamic Light*), adjust Wallpaper & Artwork blur (`0–30 dp`), toggle dynamic artwork with a custom change interval (`30 min–12 hr`), and show/hide individual widgets.
 - **App Drawer:** Finger-tracked in-window list with sticky search and deterministic monogram tiles.
 - **Native Integration:** Standard `MAIN` / `HOME` / `DEFAULT` launcher intent filters backed by **Jetpack DataStore**.
 

@@ -97,6 +97,8 @@ class LauncherActivity : ComponentActivity() {
                     onSetWidgetVisibility = viewModel::setWidgetVisibility,
                     onWallpaperBlurChange = viewModel::setWallpaperBlurDp,
                     onArtworkBlurChange = viewModel::setArtworkBlurDp,
+                    onDynamicArtworkEnabledChange = viewModel::setDynamicArtworkEnabled,
+                    onArtworkIntervalMinutesChange = viewModel::setArtworkIntervalMinutes,
                     onOpenSlotPicker = viewModel::openSlotPicker,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onAppSelectedInSheet = viewModel::onAppSelectedInSheet,
