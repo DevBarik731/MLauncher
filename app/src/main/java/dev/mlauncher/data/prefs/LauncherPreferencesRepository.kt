@@ -7,10 +7,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.random.Random
 
 private val Context.launcherDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "mlauncher_preferences",
@@ -27,12 +29,46 @@ enum class HeroArtworkPreset(val id: String, val displayName: String) {
     DUSK_WALK("dusk_walk", "Dusk Walk"),
     HORIZON("horizon", "Horizon"),
     CIRCUIT("circuit", "Circuit"),
-    MEADOW("meadow", "Meadow");
+    MEADOW("meadow", "Meadow"),
+    SKY_BLOSSOM("sky_blossom", "Sky Blossom"),
+    SUNFLOWER_HALO("sunflower_halo", "Sunflower Halo"),
+    PETALS_BREEZE("petals_breeze", "Petals Breeze"),
+    OCEAN_SUNLIGHT("ocean_sunlight", "Ocean Sunlight"),
+    CRIMSON_GIFT("crimson_gift", "Crimson Gift"),
+    EVENING_BRIDGE("evening_bridge", "Evening Bridge"),
+    SHRINE_PEAK("shrine_peak", "Shrine Peak"),
+    BUS_STOP("bus_stop", "Bus Stop"),
+    AMBER_GAZE("amber_gaze", "Amber Gaze"),
+    NEON_CITY("neon_city", "Neon City");
 
     companion object {
         fun fromId(id: String?): HeroArtworkPreset {
             return entries.firstOrNull { it.id == id } ?: MINIMAL_DUSK
         }
+    }
+}
+
+/**
+ * Pure hourly artwork rotation helpers avoiding consecutive repeats.
+ */
+object HeroArtworkRotator {
+    const val ROTATION_INTERVAL_MS: Long = 60L * 60L * 1000L
+
+    fun isRotationDue(lastRotatedAtMillis: Long, nowMillis: Long): Boolean {
+        if (lastRotatedAtMillis <= 0L) return false
+        if (nowMillis < lastRotatedAtMillis) return false
+        return (nowMillis - lastRotatedAtMillis) >= ROTATION_INTERVAL_MS
+    }
+
+    fun pickNextRandom(
+        current: HeroArtworkPreset,
+        presets: List<HeroArtworkPreset> = HeroArtworkPreset.entries,
+        random: Random = Random.Default,
+    ): HeroArtworkPreset {
+        if (presets.size <= 1) return presets.firstOrNull() ?: current
+        val candidates = presets.filter { it != current }
+        if (candidates.isEmpty()) return current
+        return candidates[random.nextInt(candidates.size)]
     }
 }
 
@@ -46,6 +82,7 @@ data class LauncherPreferences(
     val showWallpaperScrim: Boolean = true,
     val scrimOpacity: Float = 0.92f,
     val heroArtworkPreset: HeroArtworkPreset = HeroArtworkPreset.MINIMAL_DUSK,
+    val heroArtworkLastRotatedAtMillis: Long = 0L,
     val showClockInHeroCard: Boolean = false,
     val showBatteryStatsCard: Boolean = false,
     val greetingName: String = "friend",
@@ -112,6 +149,7 @@ class LauncherPreferencesRepository(
             showWallpaperScrim = prefs[Keys.SHOW_WALLPAPER_SCRIM] ?: true,
             scrimOpacity = (prefs[Keys.SCRIM_OPACITY] ?: 0.92f).coerceIn(0f, 1f),
             heroArtworkPreset = HeroArtworkPreset.fromId(prefs[Keys.HERO_ARTWORK_PRESET]),
+            heroArtworkLastRotatedAtMillis = prefs[Keys.HERO_ARTWORK_ROTATION_AT] ?: 0L,
             showClockInHeroCard = prefs[Keys.SHOW_CLOCK_IN_HERO] ?: false,
             showBatteryStatsCard = prefs[Keys.SHOW_BATTERY_STATS] ?: false,
             greetingName = prefs[Keys.GREETING_NAME]?.takeIf { it.isNotBlank() } ?: "friend",
@@ -146,9 +184,10 @@ class LauncherPreferencesRepository(
         }
     }
 
-    suspend fun setHeroArtworkPreset(preset: HeroArtworkPreset) {
+    suspend fun setHeroArtworkWithTimestamp(preset: HeroArtworkPreset, rotatedAtMillis: Long) {
         dataStore.edit { prefs ->
             prefs[Keys.HERO_ARTWORK_PRESET] = preset.id
+            prefs[Keys.HERO_ARTWORK_ROTATION_AT] = rotatedAtMillis
         }
     }
 
@@ -179,6 +218,7 @@ class LauncherPreferencesRepository(
         val SHOW_WALLPAPER_SCRIM = booleanPreferencesKey("show_wallpaper_scrim")
         val SCRIM_OPACITY = floatPreferencesKey("scrim_opacity")
         val HERO_ARTWORK_PRESET = stringPreferencesKey("hero_artwork_preset")
+        val HERO_ARTWORK_ROTATION_AT = longPreferencesKey("hero_artwork_rotation_at")
         val SHOW_CLOCK_IN_HERO = booleanPreferencesKey("show_clock_in_hero")
         val SHOW_BATTERY_STATS = booleanPreferencesKey("show_battery_stats")
         val GREETING_NAME = stringPreferencesKey("greeting_name")

@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.content.res.Resources
 import android.graphics.BitmapFactory
 import android.text.format.DateFormat
+import android.util.LruCache
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
@@ -73,8 +74,6 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 
 @DrawableRes
 private fun presetDrawableRes(preset: HeroArtworkPreset): Int? = when (preset) {
@@ -84,32 +83,30 @@ private fun presetDrawableRes(preset: HeroArtworkPreset): Int? = when (preset) {
     HeroArtworkPreset.HORIZON -> R.drawable.artwork_horizon
     HeroArtworkPreset.CIRCUIT -> R.drawable.artwork_circuit
     HeroArtworkPreset.MEADOW -> R.drawable.artwork_meadow
+    HeroArtworkPreset.SKY_BLOSSOM -> R.drawable.artwork_sky_blossom
+    HeroArtworkPreset.SUNFLOWER_HALO -> R.drawable.artwork_sunflower_halo
+    HeroArtworkPreset.PETALS_BREEZE -> R.drawable.artwork_petals_breeze
+    HeroArtworkPreset.OCEAN_SUNLIGHT -> R.drawable.artwork_ocean_sunlight
+    HeroArtworkPreset.CRIMSON_GIFT -> R.drawable.artwork_crimson_gift
+    HeroArtworkPreset.EVENING_BRIDGE -> R.drawable.artwork_evening_bridge
+    HeroArtworkPreset.SHRINE_PEAK -> R.drawable.artwork_shrine_peak
+    HeroArtworkPreset.BUS_STOP -> R.drawable.artwork_bus_stop
+    HeroArtworkPreset.AMBER_GAZE -> R.drawable.artwork_amber_gaze
+    HeroArtworkPreset.NEON_CITY -> R.drawable.artwork_neon_city
 }
 
 private object HeroArtworkBitmapCache {
-    private val cache = ConcurrentHashMap<Int, ImageBitmap>(5)
-    private val preloadStarted = AtomicBoolean(false)
+    private val cache = LruCache<Int, ImageBitmap>(8)
 
-    fun getCached(@DrawableRes resId: Int): ImageBitmap? = cache[resId]
-
-    suspend fun preloadAll(resources: Resources) {
-        if (!preloadStarted.compareAndSet(false, true)) return
-        withContext(Dispatchers.IO) {
-            HeroArtworkPreset.entries.forEach { preset ->
-                val resId = presetDrawableRes(preset) ?: return@forEach
-                if (!cache.containsKey(resId)) {
-                    decodeSampled(resources, resId)?.let { cache.putIfAbsent(resId, it) }
-                }
-            }
-        }
-    }
+    fun getCached(@DrawableRes resId: Int): ImageBitmap? = cache.get(resId)
 
     suspend fun load(resources: Resources, @DrawableRes resId: Int): ImageBitmap? {
-        cache[resId]?.let { return it }
+        cache.get(resId)?.let { return it }
         return withContext(Dispatchers.IO) {
-            cache[resId]?.let { return@withContext it }
+            cache.get(resId)?.let { return@withContext it }
             val bitmap = decodeSampled(resources, resId) ?: return@withContext null
-            cache.putIfAbsent(resId, bitmap) ?: bitmap
+            cache.put(resId, bitmap)
+            bitmap
         }
     }
 
@@ -144,11 +141,6 @@ fun HeroArtworkCard(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val resources = LocalContext.current.resources
-
-    LaunchedEffect(resources) {
-        HeroArtworkBitmapCache.preloadAll(resources)
-    }
 
     Box(modifier = modifier) {
         Box(

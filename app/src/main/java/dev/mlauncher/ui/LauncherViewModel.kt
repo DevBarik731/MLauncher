@@ -9,21 +9,30 @@ import dev.mlauncher.data.apps.AppInfo
 import dev.mlauncher.data.apps.HomeDefaultsResolver
 import dev.mlauncher.data.apps.InstalledAppsRepository
 import dev.mlauncher.data.prefs.HeroArtworkPreset
+import dev.mlauncher.data.prefs.HeroArtworkRotator
 import dev.mlauncher.data.prefs.HomeSlotGroup
 import dev.mlauncher.data.prefs.LauncherPreferencesRepository
 import dev.mlauncher.data.system.BatteryStatus
 import dev.mlauncher.data.system.DeviceStatusProvider
+import dev.mlauncher.data.system.ScreenTimeRepository
+import dev.mlauncher.data.system.ScreenTimeState
 import dev.mlauncher.ui.home.components.DrawerAppItem
 import dev.mlauncher.ui.home.components.DrawerTypographicStyle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -57,6 +66,7 @@ private data class HomeSurfacePrefsSlice(
 data class HeroCardUiState(
     val artworkPreset: HeroArtworkPreset = HeroArtworkPreset.MINIMAL_DUSK,
     val showClockView: Boolean = false,
+    val lastRotatedAtMillis: Long = 0L,
 )
 
 @Immutable
@@ -84,6 +94,7 @@ class LauncherViewModel(
     private val appsRepository: InstalledAppsRepository,
     private val preferencesRepository: LauncherPreferencesRepository,
     private val deviceStatusProvider: DeviceStatusProvider,
+    private val screenTimeRepository: ScreenTimeRepository,
 ) : ViewModel() {
 
     private val homeOverlayState = MutableStateFlow(HomeOverlayState())
@@ -91,8 +102,10 @@ class LauncherViewModel(
     private val _heroCardUiState = MutableStateFlow(HeroCardUiState())
     val heroCardUiState: StateFlow<HeroCardUiState> = _heroCardUiState
     private var hasHeroInteraction = false
+    private var hasInitializedHeroPrefs = false
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery
+    private val screenTimeRefreshTrigger = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private val installedAppsFlow = appsRepository.observeInstalledApps()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -172,15 +185,54 @@ class LauncherViewModel(
             initialValue = DrawerUiState(),
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val screenTimeState: StateFlow<ScreenTimeState> = merge(
+        screenTimeRefreshTrigger,
+        flow {
+            while (true) {
+                emit(Unit)
+                delay(60_000L)
+            }
+        },
+    )
+        .mapLatest { screenTimeRepository.queryTodayScreenTime() }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ScreenTimeState(),
+        )
+
     init {
         viewModelScope.launch {
             val persisted = preferencesRepository.preferences.first()
+            val now = System.currentTimeMillis()
             if (!hasHeroInteraction) {
+                val (resolvedPreset, resolvedRotatedAt) = when {
+                    persisted.heroArtworkLastRotatedAtMillis <= 0L -> {
+                        preferencesRepository.setHeroArtworkWithTimestamp(
+                            preset = persisted.heroArtworkPreset,
+                            rotatedAtMillis = now,
+                        )
+                        persisted.heroArtworkPreset to now
+                    }
+                    HeroArtworkRotator.isRotationDue(persisted.heroArtworkLastRotatedAtMillis, now) -> {
+                        val nextPreset = HeroArtworkRotator.pickNextRandom(persisted.heroArtworkPreset)
+                        preferencesRepository.setHeroArtworkWithTimestamp(
+                            preset = nextPreset,
+                            rotatedAtMillis = now,
+                        )
+                        nextPreset to now
+                    }
+                    else -> persisted.heroArtworkPreset to persisted.heroArtworkLastRotatedAtMillis
+                }
                 _heroCardUiState.value = HeroCardUiState(
-                    artworkPreset = persisted.heroArtworkPreset,
+                    artworkPreset = resolvedPreset,
                     showClockView = persisted.showClockInHeroCard,
+                    lastRotatedAtMillis = resolvedRotatedAt,
                 )
             }
+            hasInitializedHeroPrefs = true
         }
         viewModelScope.launch {
             val initialApps = appsRepository.observeInstalledApps().first { it.isNotEmpty() }
@@ -194,7 +246,32 @@ class LauncherViewModel(
 
     fun onLauncherResumed(isDefault: Boolean) {
         homeOverlayState.update { it.copy(isDefaultLauncher = isDefault) }
+        refreshScreenTime()
+        checkArtworkRotationIfDue()
     }
+
+    fun checkArtworkRotationIfDue() {
+        if (!hasInitializedHeroPrefs) return
+        val current = _heroCardUiState.value
+        val now = System.currentTimeMillis()
+        if (HeroArtworkRotator.isRotationDue(current.lastRotatedAtMillis, now)) {
+            val nextPreset = HeroArtworkRotator.pickNextRandom(current.artworkPreset)
+            _heroCardUiState.update {
+                it.copy(artworkPreset = nextPreset, lastRotatedAtMillis = now)
+            }
+            viewModelScope.launch {
+                preferencesRepository.setHeroArtworkWithTimestamp(nextPreset, now)
+            }
+        }
+    }
+
+    fun refreshScreenTime() {
+        screenTimeRefreshTrigger.tryEmit(Unit)
+    }
+
+    fun createUsageAccessSettingsIntent() = screenTimeRepository.createUsageAccessSettingsIntent()
+
+    fun openDigitalWellbeingOrUsageAccess() = screenTimeRepository.openDigitalWellbeingOrUsageAccess()
 
     fun openAppSheet() {
         _searchQuery.value = ""
@@ -282,9 +359,12 @@ class LauncherViewModel(
 
     fun setHeroArtworkPreset(preset: HeroArtworkPreset) {
         hasHeroInteraction = true
-        _heroCardUiState.update { it.copy(artworkPreset = preset) }
+        val now = System.currentTimeMillis()
+        _heroCardUiState.update {
+            it.copy(artworkPreset = preset, lastRotatedAtMillis = now)
+        }
         viewModelScope.launch {
-            preferencesRepository.setHeroArtworkPreset(preset)
+            preferencesRepository.setHeroArtworkWithTimestamp(preset, now)
         }
     }
 
@@ -308,6 +388,7 @@ class LauncherViewModel(
         private val appsRepository: InstalledAppsRepository,
         private val preferencesRepository: LauncherPreferencesRepository,
         private val deviceStatusProvider: DeviceStatusProvider,
+        private val screenTimeRepository: ScreenTimeRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -315,6 +396,7 @@ class LauncherViewModel(
                 appsRepository = appsRepository,
                 preferencesRepository = preferencesRepository,
                 deviceStatusProvider = deviceStatusProvider,
+                screenTimeRepository = screenTimeRepository,
             ) as T
         }
     }

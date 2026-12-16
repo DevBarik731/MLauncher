@@ -10,4 +10,6 @@
     <string name="save">Save</string>
     <string name="cancel">Cancel</string>
     <string name="toggle_clock_view">Toggle clock view</string>
+    <string name="screen_time_label">SCREEN TIME</string>
+    <string name="grant_usage_access">Tap to grant access</string>
 </resources>

@@ -21,6 +21,7 @@ class LauncherActivity : ComponentActivity() {
             appsRepository = container.installedAppsRepository,
             preferencesRepository = container.preferencesRepository,
             deviceStatusProvider = container.deviceStatusProvider,
+            screenTimeRepository = container.screenTimeRepository,
         )
     }
 
@@ -42,6 +43,7 @@ class LauncherActivity : ComponentActivity() {
                 HomeRoute(
                     homeUiStateFlow = viewModel.homeUiState,
                     heroCardUiStateFlow = viewModel.heroCardUiState,
+                    screenTimeStateFlow = viewModel.screenTimeState,
                     drawerUiStateFlow = viewModel.drawerUiState,
                     searchQueryFlow = viewModel.searchQuery,
                     onOpenAppSheet = viewModel::openAppSheet,
@@ -54,8 +56,13 @@ class LauncherActivity : ComponentActivity() {
                     onOpenAppInfo = viewModel::openAppInfo,
                     onToggleHeroCardMode = viewModel::toggleHeroCardMode,
                     onSelectArtworkPreset = viewModel::setHeroArtworkPreset,
+                    onCheckArtworkRotation = viewModel::checkArtworkRotationIfDue,
                     onToggleGreetingCardMode = viewModel::toggleGreetingCardMode,
                     onSaveGreetingName = viewModel::setGreetingName,
+                    onRequestUsageAccess = {
+                        runCatching { startActivity(viewModel.createUsageAccessSettingsIntent()) }
+                    },
+                    onOpenScreenTimeDashboard = viewModel::openDigitalWellbeingOrUsageAccess,
                     onOpenBatterySettings = {
                         runCatching {
                             startActivity(

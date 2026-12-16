@@ -4,6 +4,7 @@ import android.app.Application
 import dev.mlauncher.data.apps.InstalledAppsRepository
 import dev.mlauncher.data.prefs.LauncherPreferencesRepository
 import dev.mlauncher.data.system.DeviceStatusProvider
+import dev.mlauncher.data.system.ScreenTimeRepository
 
 class AppContainer(application: Application) {
     val installedAppsRepository: InstalledAppsRepository by lazy {
@@ -14,6 +15,9 @@ class AppContainer(application: Application) {
     }
     val deviceStatusProvider: DeviceStatusProvider by lazy {
         DeviceStatusProvider(application)
+    }
+    val screenTimeRepository: ScreenTimeRepository by lazy {
+        ScreenTimeRepository(application)
     }
 }
 

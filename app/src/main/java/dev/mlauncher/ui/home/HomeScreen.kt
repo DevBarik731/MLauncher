@@ -65,8 +65,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.mlauncher.R
 import dev.mlauncher.data.apps.AppInfo
 import dev.mlauncher.data.prefs.HeroArtworkPreset
+import dev.mlauncher.data.prefs.HeroArtworkRotator
 import dev.mlauncher.data.prefs.HomeSlotGroup
 import dev.mlauncher.data.system.BatteryStatus
+import dev.mlauncher.data.system.ScreenTimeState
 import dev.mlauncher.ui.DrawerUiState
 import dev.mlauncher.ui.HeroCardUiState
 import dev.mlauncher.ui.HomeUiState
@@ -76,8 +78,10 @@ import dev.mlauncher.ui.home.components.DrawerSettleMath
 import dev.mlauncher.ui.home.components.HeroArtworkCard
 import dev.mlauncher.ui.home.components.InWindowAppDrawer
 import dev.mlauncher.ui.home.components.PetalQuickGrid
+import dev.mlauncher.ui.home.components.ScreenTimeCard
 import dev.mlauncher.ui.home.components.detectHomeDrawerOpenGesture
 import dev.mlauncher.ui.theme.MLauncherPalette
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 
@@ -85,6 +89,7 @@ import java.util.Locale
 fun HomeRoute(
     homeUiStateFlow: StateFlow<HomeUiState>,
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
+    screenTimeStateFlow: StateFlow<ScreenTimeState>,
     drawerUiStateFlow: StateFlow<DrawerUiState>,
     searchQueryFlow: StateFlow<String>,
     onOpenAppSheet: () -> Unit,
@@ -97,8 +102,11 @@ fun HomeRoute(
     onOpenAppInfo: (AppInfo) -> Unit,
     onToggleHeroCardMode: () -> Unit,
     onSelectArtworkPreset: (HeroArtworkPreset) -> Unit,
+    onCheckArtworkRotation: () -> Unit,
     onToggleGreetingCardMode: () -> Unit,
     onSaveGreetingName: (String) -> Unit,
+    onRequestUsageAccess: () -> Unit,
+    onOpenScreenTimeDashboard: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     onClearStatusMessage: () -> Unit,
@@ -149,13 +157,17 @@ fun HomeRoute(
         HomeSurface(
             homeUiStateFlow = homeUiStateFlow,
             heroCardUiStateFlow = heroCardUiStateFlow,
+            screenTimeStateFlow = screenTimeStateFlow,
             homeDragModifier = homeDragModifier,
             onOpenSlotPicker = onOpenSlotPicker,
             onLaunchApp = onLaunchApp,
             onToggleHeroCardMode = onToggleHeroCardMode,
             onSelectArtworkPreset = onSelectArtworkPreset,
+            onCheckArtworkRotation = onCheckArtworkRotation,
             onToggleGreetingCardMode = onToggleGreetingCardMode,
             onSaveGreetingName = onSaveGreetingName,
+            onRequestUsageAccess = onRequestUsageAccess,
+            onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
             onOpenBatterySettings = onOpenBatterySettings,
             onRequestDefaultLauncher = onRequestDefaultLauncher,
             onClearStatusMessage = onClearStatusMessage,
@@ -181,13 +193,17 @@ fun HomeRoute(
 private fun HomeSurface(
     homeUiStateFlow: StateFlow<HomeUiState>,
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
+    screenTimeStateFlow: StateFlow<ScreenTimeState>,
     homeDragModifier: Modifier,
     onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
     onLaunchApp: (AppInfo) -> Unit,
     onToggleHeroCardMode: () -> Unit,
     onSelectArtworkPreset: (HeroArtworkPreset) -> Unit,
+    onCheckArtworkRotation: () -> Unit,
     onToggleGreetingCardMode: () -> Unit,
     onSaveGreetingName: (String) -> Unit,
+    onRequestUsageAccess: () -> Unit,
+    onOpenScreenTimeDashboard: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRequestDefaultLauncher: () -> Unit,
     onClearStatusMessage: () -> Unit,
@@ -245,13 +261,26 @@ private fun HomeSurface(
                         heroCardUiStateFlow = heroCardUiStateFlow,
                         onToggleMode = onToggleHeroCardMode,
                         onSelectArtworkPreset = onSelectArtworkPreset,
+                        onCheckArtworkRotation = onCheckArtworkRotation,
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(1.50f)
                             .heightIn(min = 190.dp, max = 248.dp),
                     )
 
-                    Spacer(modifier = Modifier.weight(0.74f))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(0.74f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        ScreenTimeCardHost(
+                            screenTimeStateFlow = screenTimeStateFlow,
+                            onRequestUsageAccess = onRequestUsageAccess,
+                            onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
+                            modifier = Modifier.fillMaxWidth(0.48f),
+                        )
+                    }
 
                     // Asymmetric 2-column bento grid at natural compact height
                     Row(
@@ -340,15 +369,46 @@ private fun HeroArtworkCardHost(
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     onToggleMode: () -> Unit,
     onSelectArtworkPreset: (HeroArtworkPreset) -> Unit,
+    onCheckArtworkRotation: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val heroState by heroCardUiStateFlow.collectAsStateWithLifecycle()
+
+    // Schedule a single suspend until the next hourly rotation boundary; runs in both Date and Clock views.
+    LaunchedEffect(heroState.lastRotatedAtMillis) {
+        val lastRotated = heroState.lastRotatedAtMillis
+        if (lastRotated > 0L) {
+            val remainingMs = (
+                HeroArtworkRotator.ROTATION_INTERVAL_MS -
+                    (System.currentTimeMillis() - lastRotated)
+                ).coerceAtLeast(1_000L)
+            delay(remainingMs)
+            onCheckArtworkRotation()
+        }
+    }
 
     HeroArtworkCard(
         artworkPreset = heroState.artworkPreset,
         showClockView = heroState.showClockView,
         onToggleMode = onToggleMode,
         onSelectArtworkPreset = onSelectArtworkPreset,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun ScreenTimeCardHost(
+    screenTimeStateFlow: StateFlow<ScreenTimeState>,
+    onRequestUsageAccess: () -> Unit,
+    onOpenScreenTimeDashboard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val screenTimeState by screenTimeStateFlow.collectAsStateWithLifecycle()
+
+    ScreenTimeCard(
+        state = screenTimeState,
+        onRequestPermission = onRequestUsageAccess,
+        onOpenDashboard = onOpenScreenTimeDashboard,
         modifier = modifier,
     )
 }
