@@ -2,6 +2,25 @@
 
 A minimalist custom Android launcher built with **Kotlin** and **Jetpack Compose**, inspired by modern Android setups and KLWP layouts. It combines clean rounded widgets, customizable themes, and gesture-first navigation without requiring root.
 
+## Screenshots
+
+| | | |
+| :---: | :---: | :---: |
+| ![Demo 1](demo/demo1.jpg) | ![Demo 2](demo/demo2.jpg) | ![Demo 3](demo/demo3.jpg) |
+| ![Demo 4](demo/demo4.jpg) | ![Demo 5](demo/demo5.jpg) | ![Demo 6](demo/demo6.jpg) |
+
+## Gestures
+
+- **Swipe Up (Home):** Open the in-window app drawer (preserves system bottom-edge navigation).
+- **Swipe Down / Back / Tap Scrim (App Drawer):** Close the drawer (Back dismisses the keyboard first if open).
+- **Long-Press Empty Home Space:** Open Home Settings (themes, blur sliders, and widget toggles).
+- **Widget Interactions:**
+  - **Artwork Card:** Tap to switch between Day/Date and Digital Clock; long-press to choose artwork.
+  - **Shortcut List & Petal Grid:** Tap to launch an app; long-press a slot to reassign it.
+  - **Greeting Card:** Tap to toggle Greeting / Stats; long-press to rename.
+  - **Screen Time & Battery Capsule:** Tap to open Digital Wellbeing (or Usage Access) and Battery Usage.
+  - **App Drawer Apps:** Tap to launch; long-press for **App Info**.
+
 ## Features
 
 - **Artwork & Clock Card:** Displays the day and date over a minimalist dusk backdrop or curated artwork (tap to toggle a live digital clock, long-press to pick artwork, rotates hourly).
