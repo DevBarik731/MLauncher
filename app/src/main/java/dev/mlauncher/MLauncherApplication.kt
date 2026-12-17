@@ -4,6 +4,7 @@ import android.app.Application
 import dev.mlauncher.data.apps.InstalledAppsRepository
 import dev.mlauncher.data.prefs.LauncherPreferencesRepository
 import dev.mlauncher.data.system.DeviceStatusProvider
+import dev.mlauncher.data.system.MusicPlaybackRepository
 import dev.mlauncher.data.system.ScreenTimeRepository
 import dev.mlauncher.data.system.WallpaperThemeProvider
 
@@ -19,6 +20,9 @@ class AppContainer(application: Application) {
     }
     val screenTimeRepository: ScreenTimeRepository by lazy {
         ScreenTimeRepository(application)
+    }
+    val musicPlaybackRepository: MusicPlaybackRepository by lazy {
+        MusicPlaybackRepository(application)
     }
     val wallpaperThemeProvider: WallpaperThemeProvider by lazy {
         WallpaperThemeProvider(application)

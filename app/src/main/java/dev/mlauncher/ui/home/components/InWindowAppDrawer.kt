@@ -327,6 +327,7 @@ suspend fun PointerInputScope.detectHomeDrawerOpenGesture(
     controller: DrawerMotionController,
     onDrawerOpened: () -> Unit,
     onDrawerClosed: () -> Unit,
+    isGestureBlocked: () -> Boolean = { false },
 ) {
     val touchSlop = viewConfiguration.touchSlop
     val openSlop = touchSlop * 0.55f
@@ -348,6 +349,9 @@ suspend fun PointerInputScope.detectHomeDrawerOpenGesture(
 
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!captured && isGestureBlocked()) {
+                return@awaitEachGesture
+            }
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
             if (!change.pressed) {
                 if (captured) {

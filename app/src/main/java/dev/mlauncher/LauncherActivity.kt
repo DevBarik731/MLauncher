@@ -32,6 +32,7 @@ class LauncherActivity : ComponentActivity() {
             preferencesRepository = container.preferencesRepository,
             deviceStatusProvider = container.deviceStatusProvider,
             screenTimeRepository = container.screenTimeRepository,
+            musicPlaybackRepository = container.musicPlaybackRepository,
             wallpaperThemeProvider = container.wallpaperThemeProvider,
         )
     }
@@ -83,9 +84,18 @@ class LauncherActivity : ComponentActivity() {
                     homeUiStateFlow = viewModel.homeUiState,
                     heroCardUiStateFlow = viewModel.heroCardUiState,
                     screenTimeStateFlow = viewModel.screenTimeState,
+                    leftPageScreenTimeStateFlow = viewModel.leftPageScreenTimeState,
+                    musicPlaybackStateFlow = viewModel.musicPlaybackState,
                     drawerUiStateFlow = viewModel.drawerUiState,
                     themeUiStateFlow = viewModel.themeUiState,
                     isSettingsOpenFlow = viewModel.isSettingsOpen,
+                    hasLeftPageFlow = viewModel.hasLeftScreenTimePage,
+                    screenTimeEnabledFlow = viewModel.screenTimeEnabled,
+                    showScreenTimeOnLeftPageFlow = viewModel.showScreenTimeOnLeftPage,
+                    musicPlayerEnabledFlow = viewModel.musicPlayerEnabled,
+                    musicDynamicColorEnabledFlow = viewModel.musicDynamicColorEnabled,
+                    hasMediaAccessFlow = viewModel.hasMediaListenerAccess,
+                    homePageResetSignalFlow = viewModel.homePageResetSignal,
                     wallpaperBlurDpFlow = viewModel.wallpaperBlurDp,
                     searchQueryFlow = viewModel.searchQuery,
                     onOpenAppSheet = viewModel::openAppSheet,
@@ -99,6 +109,19 @@ class LauncherActivity : ComponentActivity() {
                     onArtworkBlurChange = viewModel::setArtworkBlurDp,
                     onDynamicArtworkEnabledChange = viewModel::setDynamicArtworkEnabled,
                     onArtworkIntervalMinutesChange = viewModel::setArtworkIntervalMinutes,
+                    onScreenTimeEnabledChange = viewModel::setScreenTimeEnabled,
+                    onShowScreenTimeOnLeftPageChange = viewModel::setShowScreenTimeOnLeftPage,
+                    onMusicPlayerEnabledChange = viewModel::setMusicPlayerEnabled,
+                    onMusicDynamicColorEnabledChange = viewModel::setMusicDynamicColorEnabled,
+                    onOpenMediaAccessSettings = {
+                        runCatching {
+                            startActivity(viewModel.createNotificationListenerSettingsIntent())
+                        }
+                    },
+                    onMusicPrevious = viewModel::onMusicPrevious,
+                    onMusicPlayPause = viewModel::onMusicPlayPause,
+                    onMusicNext = viewModel::onMusicNext,
+                    onMusicSeekTo = viewModel::onMusicSeekTo,
                     onOpenSlotPicker = viewModel::openSlotPicker,
                     onSearchQueryChange = viewModel::updateSearchQuery,
                     onAppSelectedInSheet = viewModel::onAppSelectedInSheet,
@@ -144,6 +167,7 @@ class LauncherActivity : ComponentActivity() {
         if (intent.hasCategory(Intent.CATEGORY_HOME)) {
             viewModel.closeAppSheet()
             viewModel.closeSettings()
+            viewModel.resetToPrimaryHomePage()
         }
     }
 

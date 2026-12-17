@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -67,12 +69,22 @@ fun SettingsScreen(
     artworkBlurDp: Float,
     dynamicArtworkEnabled: Boolean,
     artworkIntervalMinutes: Int,
+    screenTimeEnabled: Boolean,
+    showScreenTimeOnLeftPage: Boolean,
+    musicPlayerEnabled: Boolean,
+    musicDynamicColorEnabled: Boolean,
+    hasMediaAccess: Boolean,
     onSelectTheme: (LauncherThemeMode) -> Unit,
     onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
     onWallpaperBlurChange: (Float) -> Unit,
     onArtworkBlurChange: (Float) -> Unit,
     onDynamicArtworkEnabledChange: (Boolean) -> Unit,
     onArtworkIntervalMinutesChange: (Int) -> Unit,
+    onScreenTimeEnabledChange: (Boolean) -> Unit,
+    onShowScreenTimeOnLeftPageChange: (Boolean) -> Unit,
+    onMusicPlayerEnabledChange: (Boolean) -> Unit,
+    onMusicDynamicColorEnabledChange: (Boolean) -> Unit,
+    onOpenMediaAccessSettings: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -145,6 +157,26 @@ fun SettingsScreen(
                         intervalMinutes = artworkIntervalMinutes,
                         onEnabledChange = onDynamicArtworkEnabledChange,
                         onIntervalChange = onArtworkIntervalMinutesChange,
+                    )
+                }
+
+                item(key = "screen_time_section") {
+                    ScreenTimeSection(
+                        screenTimeEnabled = screenTimeEnabled,
+                        showOnLeftPage = showScreenTimeOnLeftPage,
+                        onScreenTimeEnabledChange = onScreenTimeEnabledChange,
+                        onShowOnLeftPageChange = onShowScreenTimeOnLeftPageChange,
+                    )
+                }
+
+                item(key = "music_player_section") {
+                    MusicPlayerSection(
+                        musicPlayerEnabled = musicPlayerEnabled,
+                        musicDynamicColorEnabled = musicDynamicColorEnabled,
+                        hasMediaAccess = hasMediaAccess,
+                        onMusicPlayerEnabledChange = onMusicPlayerEnabledChange,
+                        onMusicDynamicColorEnabledChange = onMusicDynamicColorEnabledChange,
+                        onOpenMediaAccessSettings = onOpenMediaAccessSettings,
                     )
                 }
 
@@ -624,6 +656,356 @@ private fun DynamicArtworkSection(
                         ),
                         modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenTimeSection(
+    screenTimeEnabled: Boolean,
+    showOnLeftPage: Boolean,
+    onScreenTimeEnabledChange: (Boolean) -> Unit,
+    onShowOnLeftPageChange: (Boolean) -> Unit,
+) {
+    val palette = LocalMLauncherPalette.current
+    val effectiveLeftPage = screenTimeEnabled && showOnLeftPage
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.settings_screen_time_heading),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.subtleStroke),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onScreenTimeEnabledChange(!screenTimeEnabled) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_screen_time_enable_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_screen_time_enable_desc),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Switch(
+                        checked = screenTimeEnabled,
+                        onCheckedChange = onScreenTimeEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textSecondary,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.subtleStroke,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(
+                    color = palette.subtleStroke,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = screenTimeEnabled) {
+                            onShowOnLeftPageChange(!showOnLeftPage)
+                        }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_screen_time_left_page_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = if (screenTimeEnabled) {
+                                palette.textPrimary
+                            } else {
+                                palette.textSecondary.copy(alpha = 0.6f)
+                            },
+                        )
+                        Text(
+                            text = if (screenTimeEnabled) {
+                                stringResource(R.string.settings_screen_time_left_page_desc)
+                            } else {
+                                "Enable Screen Time above to use the left page"
+                            },
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = if (screenTimeEnabled) {
+                                palette.textSecondary
+                            } else {
+                                palette.textSecondary.copy(alpha = 0.55f)
+                            },
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Switch(
+                        checked = effectiveLeftPage,
+                        onCheckedChange = onShowOnLeftPageChange,
+                        enabled = screenTimeEnabled,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textSecondary,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.subtleStroke,
+                            disabledCheckedThumbColor = palette.textSecondary.copy(alpha = 0.5f),
+                            disabledCheckedTrackColor = palette.surfaceElevated.copy(alpha = 0.5f),
+                            disabledUncheckedThumbColor = palette.textSecondary.copy(alpha = 0.4f),
+                            disabledUncheckedTrackColor = palette.surfaceElevated.copy(alpha = 0.4f),
+                            disabledUncheckedBorderColor = palette.subtleStroke,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicPlayerSection(
+    musicPlayerEnabled: Boolean,
+    musicDynamicColorEnabled: Boolean,
+    hasMediaAccess: Boolean,
+    onMusicPlayerEnabledChange: (Boolean) -> Unit,
+    onMusicDynamicColorEnabledChange: (Boolean) -> Unit,
+    onOpenMediaAccessSettings: () -> Unit,
+) {
+    val palette = LocalMLauncherPalette.current
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.settings_music_player_heading),
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.sp,
+                letterSpacing = 1.2.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = palette.textSecondary,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = palette.surfaceCard,
+            border = BorderStroke(1.dp, palette.subtleStroke),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onMusicPlayerEnabledChange(!musicPlayerEnabled) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_music_player_enable_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_music_player_enable_desc),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Switch(
+                        checked = musicPlayerEnabled,
+                        onCheckedChange = onMusicPlayerEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textSecondary,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.subtleStroke,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(
+                    color = palette.subtleStroke,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onMusicDynamicColorEnabledChange(!musicDynamicColorEnabled) }
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_music_dynamic_color_title),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_music_dynamic_color_desc),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                            color = palette.textSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Switch(
+                        checked = musicDynamicColorEnabled,
+                        onCheckedChange = onMusicDynamicColorEnabledChange,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            checkedTrackColor = palette.accentPrimary,
+                            uncheckedThumbColor = palette.textSecondary,
+                            uncheckedTrackColor = palette.surfaceElevated,
+                            uncheckedBorderColor = palette.subtleStroke,
+                        ),
+                    )
+                }
+
+                HorizontalDivider(
+                    color = palette.subtleStroke,
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                )
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_media_access_title),
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = if (hasMediaAccess) {
+                                    stringResource(R.string.settings_media_access_granted_desc)
+                                } else {
+                                    stringResource(R.string.settings_media_access_denied_desc)
+                                },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                                color = palette.textSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (hasMediaAccess) {
+                                palette.accentSecondary.copy(alpha = 0.16f)
+                            } else {
+                                palette.accentPrimary.copy(alpha = 0.16f)
+                            },
+                        ) {
+                            Text(
+                                text = if (hasMediaAccess) "Granted" else "Not Granted",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = if (hasMediaAccess) {
+                                    palette.accentSecondary
+                                } else {
+                                    palette.accentPrimary
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+
+                    if (!hasMediaAccess) {
+                        Button(
+                            onClick = onOpenMediaAccessSettings,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = palette.accentPrimary,
+                                contentColor = palette.inkOnAccent,
+                            ),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_media_access_button),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -16,6 +16,9 @@ import dev.mlauncher.data.prefs.LauncherPreferencesRepository
 import dev.mlauncher.data.prefs.LauncherThemeMode
 import dev.mlauncher.data.system.BatteryStatus
 import dev.mlauncher.data.system.DeviceStatusProvider
+import dev.mlauncher.data.system.LeftPageScreenTimeState
+import dev.mlauncher.data.system.MusicPlaybackRepository
+import dev.mlauncher.data.system.MusicPlaybackState
 import dev.mlauncher.data.system.ScreenTimeRepository
 import dev.mlauncher.data.system.ScreenTimeState
 import dev.mlauncher.data.system.WallpaperColorSeed
@@ -95,6 +98,7 @@ data class HomeUiState(
     val showBatteryStatsCard: Boolean = false,
     val greetingName: String = "friend",
     val hiddenWidgets: Set<HomeWidgetId> = emptySet(),
+    val screenTimeEnabled: Boolean = true,
     val batteryStatus: BatteryStatus = BatteryStatus(),
     val isDefaultLauncher: Boolean = true,
     val statusMessage: String? = null,
@@ -112,6 +116,7 @@ class LauncherViewModel(
     private val preferencesRepository: LauncherPreferencesRepository,
     private val deviceStatusProvider: DeviceStatusProvider,
     private val screenTimeRepository: ScreenTimeRepository,
+    private val musicPlaybackRepository: MusicPlaybackRepository,
     private val wallpaperThemeProvider: WallpaperThemeProvider,
 ) : ViewModel() {
 
@@ -121,12 +126,30 @@ class LauncherViewModel(
     val heroCardUiState: StateFlow<HeroCardUiState> = _heroCardUiState
     private val _themeMode = MutableStateFlow(LauncherThemeMode.BASE_DARK)
     private val _hiddenWidgets = MutableStateFlow<Set<HomeWidgetId>>(emptySet())
+    private val _screenTimeEnabled = MutableStateFlow(true)
+    val screenTimeEnabled: StateFlow<Boolean> = _screenTimeEnabled
+    private val _showScreenTimeOnLeftPage = MutableStateFlow(false)
+    val showScreenTimeOnLeftPage: StateFlow<Boolean> = _showScreenTimeOnLeftPage
+    private val _musicPlayerEnabled = MutableStateFlow(true)
+    val musicPlayerEnabled: StateFlow<Boolean> = _musicPlayerEnabled
+    private val _musicDynamicColorEnabled = MutableStateFlow(true)
+    val musicDynamicColorEnabled: StateFlow<Boolean> = _musicDynamicColorEnabled
+    private val _hasMediaListenerAccess = MutableStateFlow(
+        musicPlaybackRepository.hasNotificationListenerPermission(),
+    )
+    val hasMediaListenerAccess: StateFlow<Boolean> = _hasMediaListenerAccess
     private val _wallpaperBlurDp = MutableStateFlow(0f)
     val wallpaperBlurDp: StateFlow<Float> = _wallpaperBlurDp
     private val _isSettingsOpen = MutableStateFlow(false)
     val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen
+    private val _homePageResetSignal = MutableStateFlow(0)
+    val homePageResetSignal: StateFlow<Int> = _homePageResetSignal
     private var hasThemeInteraction = false
     private var hasWidgetVisibilityInteraction = false
+    private var hasScreenTimeEnabledInteraction = false
+    private var hasLeftPageToggleInteraction = false
+    private var hasMusicPlayerEnabledInteraction = false
+    private var hasMusicDynamicColorInteraction = false
     private var hasWallpaperBlurInteraction = false
     private var hasArtworkBlurInteraction = false
     private var hasDynamicArtworkToggleInteraction = false
@@ -167,10 +190,10 @@ class LauncherViewModel(
     val homeUiState: StateFlow<HomeUiState> = combine(
         installedAppsFlow,
         homeSurfacePrefsFlow,
-        _hiddenWidgets,
+        combine(_hiddenWidgets, _screenTimeEnabled, ::Pair),
         deviceStatusProvider.observeBatteryStatus(),
         homeOverlayState,
-    ) { apps, prefs, hiddenWidgets, battery, overlay ->
+    ) { apps, prefs, (hiddenWidgets, screenTimeEnabled), battery, overlay ->
         HomeUiState(
             textListApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.textListAppKeys).take(5),
             petalApps = AppCatalogFilters.resolvePinnedApps(apps, prefs.petalAppKeys).take(4),
@@ -180,6 +203,7 @@ class LauncherViewModel(
             showBatteryStatsCard = prefs.showBatteryStatsCard,
             greetingName = prefs.greetingName,
             hiddenWidgets = hiddenWidgets,
+            screenTimeEnabled = screenTimeEnabled,
             batteryStatus = battery,
             isDefaultLauncher = overlay.isDefaultLauncher,
             statusMessage = overlay.statusMessage,
@@ -242,9 +266,22 @@ class LauncherViewModel(
             initialValue = ThemeUiState(),
         )
 
+    val hasLeftScreenTimePage: StateFlow<Boolean> = combine(
+        _screenTimeEnabled,
+        _showScreenTimeOnLeftPage,
+    ) { enabled, showLeftPage -> enabled && showLeftPage }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = false,
+        )
+
     @OptIn(ExperimentalCoroutinesApi::class)
-    val screenTimeState: StateFlow<ScreenTimeState> = _hiddenWidgets
-        .map { HomeWidgetId.SCREEN_TIME !in it }
+    val screenTimeState: StateFlow<ScreenTimeState> = combine(
+        _screenTimeEnabled,
+        _hiddenWidgets,
+    ) { enabled, hidden -> enabled && (HomeWidgetId.SCREEN_TIME !in hidden) }
         .distinctUntilChanged()
         .flatMapLatest { enabled ->
             if (!enabled) {
@@ -268,6 +305,50 @@ class LauncherViewModel(
             initialValue = ScreenTimeState(),
         )
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val leftPageScreenTimeState: StateFlow<LeftPageScreenTimeState> = hasLeftScreenTimePage
+        .flatMapLatest { active ->
+            if (!active) {
+                flowOf(LeftPageScreenTimeState())
+            } else {
+                merge(
+                    screenTimeRefreshTrigger,
+                    flow {
+                        while (true) {
+                            emit(Unit)
+                            delay(60_000L)
+                        }
+                    },
+                ).mapLatest { screenTimeRepository.queryLeftPageScreenTime() }
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = LeftPageScreenTimeState(),
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val musicPlaybackState: StateFlow<MusicPlaybackState> = combine(
+        _musicPlayerEnabled,
+        _hasMediaListenerAccess,
+    ) { enabled, hasAccess -> enabled to hasAccess }
+        .distinctUntilChanged()
+        .flatMapLatest { (enabled, hasAccess) ->
+            when {
+                !enabled -> flowOf(MusicPlaybackState())
+                !hasAccess -> flowOf(MusicPlaybackState(hasPermission = false))
+                else -> musicPlaybackRepository.observeMusicState()
+            }
+        }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = MusicPlaybackState(hasPermission = _hasMediaListenerAccess.value),
+        )
+
     init {
         viewModelScope.launch {
             val persisted = preferencesRepository.preferences.first()
@@ -277,6 +358,18 @@ class LauncherViewModel(
             }
             if (!hasWidgetVisibilityInteraction) {
                 _hiddenWidgets.value = persisted.hiddenWidgets
+            }
+            if (!hasScreenTimeEnabledInteraction) {
+                _screenTimeEnabled.value = persisted.screenTimeEnabled
+            }
+            if (!hasLeftPageToggleInteraction) {
+                _showScreenTimeOnLeftPage.value = persisted.showScreenTimeOnLeftPage
+            }
+            if (!hasMusicPlayerEnabledInteraction) {
+                _musicPlayerEnabled.value = persisted.musicPlayerEnabled
+            }
+            if (!hasMusicDynamicColorInteraction) {
+                _musicDynamicColorEnabled.value = persisted.musicDynamicColorEnabled
             }
             if (!hasWallpaperBlurInteraction) {
                 _wallpaperBlurDp.value = persisted.wallpaperBlurDp
@@ -357,9 +450,25 @@ class LauncherViewModel(
     fun onLauncherResumed(isDefault: Boolean) {
         homeOverlayState.update { it.copy(isDefaultLauncher = isDefault) }
         refreshScreenTime()
+        refreshMediaAccessStatus()
         checkArtworkRotationIfDue()
         wallpaperRefreshTrigger.tryEmit(Unit)
     }
+
+    fun refreshMediaAccessStatus() {
+        _hasMediaListenerAccess.value = musicPlaybackRepository.hasNotificationListenerPermission()
+    }
+
+    fun createNotificationListenerSettingsIntent() =
+        musicPlaybackRepository.createNotificationListenerSettingsIntent()
+
+    fun onMusicPrevious() = musicPlaybackRepository.skipToPrevious()
+
+    fun onMusicPlayPause() = musicPlaybackRepository.togglePlayPause()
+
+    fun onMusicNext() = musicPlaybackRepository.skipToNext()
+
+    fun onMusicSeekTo(positionMs: Long) = musicPlaybackRepository.seekTo(positionMs)
 
     fun openSettings() {
         _isSettingsOpen.value = true
@@ -367,6 +476,51 @@ class LauncherViewModel(
 
     fun closeSettings() {
         _isSettingsOpen.value = false
+    }
+
+    fun resetToPrimaryHomePage() {
+        _homePageResetSignal.update { it + 1 }
+    }
+
+    fun setScreenTimeEnabled(enabled: Boolean) {
+        hasScreenTimeEnabledInteraction = true
+        _screenTimeEnabled.value = enabled
+        if (enabled) {
+            screenTimeRefreshTrigger.tryEmit(Unit)
+        }
+        viewModelScope.launch {
+            preferencesRepository.setScreenTimeEnabled(enabled)
+        }
+    }
+
+    fun setShowScreenTimeOnLeftPage(showOnLeftPage: Boolean) {
+        hasLeftPageToggleInteraction = true
+        _showScreenTimeOnLeftPage.value = showOnLeftPage
+        if (showOnLeftPage && _screenTimeEnabled.value) {
+            screenTimeRefreshTrigger.tryEmit(Unit)
+        }
+        viewModelScope.launch {
+            preferencesRepository.setShowScreenTimeOnLeftPage(showOnLeftPage)
+        }
+    }
+
+    fun setMusicPlayerEnabled(enabled: Boolean) {
+        hasMusicPlayerEnabledInteraction = true
+        _musicPlayerEnabled.value = enabled
+        if (enabled) {
+            refreshMediaAccessStatus()
+        }
+        viewModelScope.launch {
+            preferencesRepository.setMusicPlayerEnabled(enabled)
+        }
+    }
+
+    fun setMusicDynamicColorEnabled(enabled: Boolean) {
+        hasMusicDynamicColorInteraction = true
+        _musicDynamicColorEnabled.value = enabled
+        viewModelScope.launch {
+            preferencesRepository.setMusicDynamicColorEnabled(enabled)
+        }
     }
 
     fun setThemeMode(mode: LauncherThemeMode) {
@@ -599,6 +753,7 @@ class LauncherViewModel(
         private val preferencesRepository: LauncherPreferencesRepository,
         private val deviceStatusProvider: DeviceStatusProvider,
         private val screenTimeRepository: ScreenTimeRepository,
+        private val musicPlaybackRepository: MusicPlaybackRepository,
         private val wallpaperThemeProvider: WallpaperThemeProvider,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -608,6 +763,7 @@ class LauncherViewModel(
                 preferencesRepository = preferencesRepository,
                 deviceStatusProvider = deviceStatusProvider,
                 screenTimeRepository = screenTimeRepository,
+                musicPlaybackRepository = musicPlaybackRepository,
                 wallpaperThemeProvider = wallpaperThemeProvider,
             ) as T
         }

@@ -182,6 +182,10 @@ data class LauncherPreferences(
     val greetingName: String = "friend",
     val themeMode: LauncherThemeMode = LauncherThemeMode.BASE_DARK,
     val hiddenWidgets: Set<HomeWidgetId> = emptySet(),
+    val screenTimeEnabled: Boolean = true,
+    val showScreenTimeOnLeftPage: Boolean = false,
+    val musicPlayerEnabled: Boolean = true,
+    val musicDynamicColorEnabled: Boolean = true,
     val wallpaperBlurDp: Float = 0f,
     val artworkBlurDp: Float = 0f,
 )
@@ -257,6 +261,10 @@ class LauncherPreferencesRepository(
             greetingName = prefs[Keys.GREETING_NAME]?.takeIf { it.isNotBlank() } ?: "friend",
             themeMode = LauncherThemeMode.fromId(prefs[Keys.THEME_MODE]),
             hiddenWidgets = HomeWidgetId.decodeHidden(prefs[Keys.HIDDEN_HOME_WIDGETS]),
+            screenTimeEnabled = prefs[Keys.SCREEN_TIME_ENABLED] ?: true,
+            showScreenTimeOnLeftPage = prefs[Keys.SHOW_SCREEN_TIME_LEFT_PAGE] ?: false,
+            musicPlayerEnabled = prefs[Keys.MUSIC_PLAYER_ENABLED] ?: true,
+            musicDynamicColorEnabled = prefs[Keys.MUSIC_DYNAMIC_COLOR_ENABLED] ?: true,
             wallpaperBlurDp = (prefs[Keys.WALLPAPER_BLUR_DP] ?: 0f).coerceIn(0f, MAX_BLUR_DP),
             artworkBlurDp = (prefs[Keys.ARTWORK_BLUR_DP] ?: 0f).coerceIn(0f, MAX_BLUR_DP),
         )
@@ -351,6 +359,30 @@ class LauncherPreferencesRepository(
         }
     }
 
+    suspend fun setScreenTimeEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.SCREEN_TIME_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setShowScreenTimeOnLeftPage(showOnLeftPage: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.SHOW_SCREEN_TIME_LEFT_PAGE] = showOnLeftPage
+        }
+    }
+
+    suspend fun setMusicPlayerEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.MUSIC_PLAYER_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setMusicDynamicColorEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[Keys.MUSIC_DYNAMIC_COLOR_ENABLED] = enabled
+        }
+    }
+
     suspend fun setWallpaperBlurDp(blurDp: Float) {
         dataStore.edit { prefs ->
             prefs[Keys.WALLPAPER_BLUR_DP] = blurDp.coerceIn(0f, MAX_BLUR_DP)
@@ -382,6 +414,10 @@ class LauncherPreferencesRepository(
         val GREETING_NAME = stringPreferencesKey("greeting_name")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val HIDDEN_HOME_WIDGETS = stringSetPreferencesKey("hidden_home_widgets")
+        val SCREEN_TIME_ENABLED = booleanPreferencesKey("screen_time_enabled")
+        val SHOW_SCREEN_TIME_LEFT_PAGE = booleanPreferencesKey("show_screen_time_left_page")
+        val MUSIC_PLAYER_ENABLED = booleanPreferencesKey("music_player_enabled")
+        val MUSIC_DYNAMIC_COLOR_ENABLED = booleanPreferencesKey("music_dynamic_color_enabled")
         val WALLPAPER_BLUR_DP = floatPreferencesKey("wallpaper_blur_dp")
         val ARTWORK_BLUR_DP = floatPreferencesKey("artwork_blur_dp")
     }

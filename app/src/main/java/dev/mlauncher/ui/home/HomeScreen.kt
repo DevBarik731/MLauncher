@@ -2,6 +2,7 @@ package dev.mlauncher.ui.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -34,6 +35,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Home
@@ -82,6 +87,8 @@ import dev.mlauncher.data.prefs.HomeSlotGroup
 import dev.mlauncher.data.prefs.HomeWidgetId
 import dev.mlauncher.data.prefs.LauncherThemeMode
 import dev.mlauncher.data.system.BatteryStatus
+import dev.mlauncher.data.system.LeftPageScreenTimeState
+import dev.mlauncher.data.system.MusicPlaybackState
 import dev.mlauncher.data.system.ScreenTimeState
 import dev.mlauncher.ui.DrawerUiState
 import dev.mlauncher.ui.HeroCardUiState
@@ -92,23 +99,41 @@ import dev.mlauncher.ui.home.components.DrawerMotionController
 import dev.mlauncher.ui.home.components.DrawerSettleMath
 import dev.mlauncher.ui.home.components.HeroArtworkCard
 import dev.mlauncher.ui.home.components.InWindowAppDrawer
+import dev.mlauncher.ui.home.components.LeftScreenTimePage
 import dev.mlauncher.ui.home.components.PetalQuickGrid
+import dev.mlauncher.ui.home.components.RightMusicPlayerPage
 import dev.mlauncher.ui.home.components.ScreenTimeCard
 import dev.mlauncher.ui.home.components.SettingsScreen
 import dev.mlauncher.ui.home.components.detectHomeDrawerOpenGesture
 import dev.mlauncher.ui.theme.LocalMLauncherPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import java.util.Locale
+
+private enum class HomePageSlot {
+    LEFT_SCREEN_TIME,
+    PRIMARY_HOME,
+    RIGHT_MUSIC_PLAYER,
+}
 
 @Composable
 fun HomeRoute(
     homeUiStateFlow: StateFlow<HomeUiState>,
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     screenTimeStateFlow: StateFlow<ScreenTimeState>,
+    leftPageScreenTimeStateFlow: StateFlow<LeftPageScreenTimeState>,
+    musicPlaybackStateFlow: StateFlow<MusicPlaybackState>,
     drawerUiStateFlow: StateFlow<DrawerUiState>,
     themeUiStateFlow: StateFlow<ThemeUiState>,
     isSettingsOpenFlow: StateFlow<Boolean>,
+    hasLeftPageFlow: StateFlow<Boolean>,
+    screenTimeEnabledFlow: StateFlow<Boolean>,
+    showScreenTimeOnLeftPageFlow: StateFlow<Boolean>,
+    musicPlayerEnabledFlow: StateFlow<Boolean>,
+    musicDynamicColorEnabledFlow: StateFlow<Boolean>,
+    hasMediaAccessFlow: StateFlow<Boolean>,
+    homePageResetSignalFlow: StateFlow<Int>,
     wallpaperBlurDpFlow: StateFlow<Float>,
     searchQueryFlow: StateFlow<String>,
     onOpenAppSheet: () -> Unit,
@@ -122,6 +147,15 @@ fun HomeRoute(
     onArtworkBlurChange: (Float) -> Unit,
     onDynamicArtworkEnabledChange: (Boolean) -> Unit,
     onArtworkIntervalMinutesChange: (Int) -> Unit,
+    onScreenTimeEnabledChange: (Boolean) -> Unit,
+    onShowScreenTimeOnLeftPageChange: (Boolean) -> Unit,
+    onMusicPlayerEnabledChange: (Boolean) -> Unit,
+    onMusicDynamicColorEnabledChange: (Boolean) -> Unit,
+    onOpenMediaAccessSettings: () -> Unit,
+    onMusicPrevious: () -> Unit,
+    onMusicPlayPause: () -> Unit,
+    onMusicNext: () -> Unit,
+    onMusicSeekTo: (Long) -> Unit,
     onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onAppSelectedInSheet: (AppInfo) -> Unit,
@@ -144,6 +178,39 @@ fun HomeRoute(
 
     var containerHeightPx by remember { mutableFloatStateOf(0f) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isSeekingMusicProgress by remember { mutableStateOf(false) }
+
+    val hasLeftPage by hasLeftPageFlow.collectAsStateWithLifecycle()
+    val hasRightPage by musicPlayerEnabledFlow.collectAsStateWithLifecycle()
+    val isSettingsOpen by isSettingsOpenFlow.collectAsStateWithLifecycle()
+    val homePageResetSignal by homePageResetSignalFlow.collectAsStateWithLifecycle()
+
+    val pages = remember(hasLeftPage, hasRightPage) {
+        buildList(3) {
+            if (hasLeftPage) add(HomePageSlot.LEFT_SCREEN_TIME)
+            add(HomePageSlot.PRIMARY_HOME)
+            if (hasRightPage) add(HomePageSlot.RIGHT_MUSIC_PLAYER)
+        }
+    }
+    val primaryPageIndex = remember(pages) {
+        pages.indexOf(HomePageSlot.PRIMARY_HOME).coerceAtLeast(0)
+    }
+    val pagerState = rememberPagerState(
+        initialPage = primaryPageIndex,
+        pageCount = { pages.size },
+    )
+
+    LaunchedEffect(pages) {
+        if (pagerState.currentPage != primaryPageIndex) {
+            pagerState.scrollToPage(primaryPageIndex)
+        }
+    }
+
+    LaunchedEffect(homePageResetSignal) {
+        if (homePageResetSignal > 0 && pagerState.currentPage != primaryPageIndex) {
+            pagerState.animateScrollToPage(primaryPageIndex)
+        }
+    }
 
     val navInsets = WindowInsets.navigationBars
     val gestureInsets = WindowInsets.systemGestures
@@ -163,6 +230,7 @@ fun HomeRoute(
             controller = drawerController,
             onDrawerOpened = onOpenAppSheet,
             onDrawerClosed = onCloseAppSheet,
+            isGestureBlocked = { isSeekingMusicProgress },
         )
     }
 
@@ -181,11 +249,21 @@ fun HomeRoute(
                 }
             },
     ) {
-        HomeSurface(
+        HomePagerContainer(
+            pagerState = pagerState,
+            pages = pages,
+            userScrollEnabled = pages.size > 1 &&
+                !drawerController.isDrawerActive &&
+                !isSettingsOpen &&
+                !isSeekingMusicProgress,
+            isOverlayActive = drawerController.isDrawerActive || isSettingsOpen,
+            homeDragModifier = homeDragModifier,
             homeUiStateFlow = homeUiStateFlow,
             heroCardUiStateFlow = heroCardUiStateFlow,
             screenTimeStateFlow = screenTimeStateFlow,
-            homeDragModifier = homeDragModifier,
+            leftPageScreenTimeStateFlow = leftPageScreenTimeStateFlow,
+            musicPlaybackStateFlow = musicPlaybackStateFlow,
+            musicDynamicColorEnabledFlow = musicDynamicColorEnabledFlow,
             isDrawerActiveProvider = { drawerController.isDrawerActive || drawerUiStateFlow.value.isOpen },
             isSettingsOpenProvider = { isSettingsOpenFlow.value },
             onOpenSettings = onOpenSettings,
@@ -198,6 +276,12 @@ fun HomeRoute(
             onSaveGreetingName = onSaveGreetingName,
             onRequestUsageAccess = onRequestUsageAccess,
             onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
+            onOpenMediaAccessSettings = onOpenMediaAccessSettings,
+            onMusicPrevious = onMusicPrevious,
+            onMusicPlayPause = onMusicPlayPause,
+            onMusicNext = onMusicNext,
+            onMusicSeekTo = onMusicSeekTo,
+            onMusicSeekingChange = { isSeekingMusicProgress = it },
             onOpenBatterySettings = onOpenBatterySettings,
             onRequestDefaultLauncher = onRequestDefaultLauncher,
             onClearStatusMessage = onClearStatusMessage,
@@ -215,6 +299,13 @@ fun HomeRoute(
             onSearchQueryChange = onSearchQueryChange,
             onAppSelectedInSheet = onAppSelectedInSheet,
             onOpenAppInfo = onOpenAppInfo,
+            onBackWhenDrawerClosed = {
+                if (pagerState.currentPage != primaryPageIndex) {
+                    scope.launch {
+                        pagerState.animateScrollToPage(primaryPageIndex)
+                    }
+                }
+            },
         )
 
         SettingsHost(
@@ -222,6 +313,11 @@ fun HomeRoute(
             heroCardUiStateFlow = heroCardUiStateFlow,
             themeUiStateFlow = themeUiStateFlow,
             wallpaperBlurDpFlow = wallpaperBlurDpFlow,
+            screenTimeEnabledFlow = screenTimeEnabledFlow,
+            showScreenTimeOnLeftPageFlow = showScreenTimeOnLeftPageFlow,
+            musicPlayerEnabledFlow = musicPlayerEnabledFlow,
+            musicDynamicColorEnabledFlow = musicDynamicColorEnabledFlow,
+            hasMediaAccessFlow = hasMediaAccessFlow,
             isSettingsOpenFlow = isSettingsOpenFlow,
             onSelectTheme = onSelectTheme,
             onSetWidgetVisibility = onSetWidgetVisibility,
@@ -229,9 +325,201 @@ fun HomeRoute(
             onArtworkBlurChange = onArtworkBlurChange,
             onDynamicArtworkEnabledChange = onDynamicArtworkEnabledChange,
             onArtworkIntervalMinutesChange = onArtworkIntervalMinutesChange,
+            onScreenTimeEnabledChange = onScreenTimeEnabledChange,
+            onShowScreenTimeOnLeftPageChange = onShowScreenTimeOnLeftPageChange,
+            onMusicPlayerEnabledChange = onMusicPlayerEnabledChange,
+            onMusicDynamicColorEnabledChange = onMusicDynamicColorEnabledChange,
+            onOpenMediaAccessSettings = onOpenMediaAccessSettings,
             onClose = onCloseSettings,
         )
     }
+}
+
+@Composable
+private fun HomePagerContainer(
+    pagerState: PagerState,
+    pages: List<HomePageSlot>,
+    userScrollEnabled: Boolean,
+    isOverlayActive: Boolean,
+    homeDragModifier: Modifier,
+    homeUiStateFlow: StateFlow<HomeUiState>,
+    heroCardUiStateFlow: StateFlow<HeroCardUiState>,
+    screenTimeStateFlow: StateFlow<ScreenTimeState>,
+    leftPageScreenTimeStateFlow: StateFlow<LeftPageScreenTimeState>,
+    musicPlaybackStateFlow: StateFlow<MusicPlaybackState>,
+    musicDynamicColorEnabledFlow: StateFlow<Boolean>,
+    isDrawerActiveProvider: () -> Boolean,
+    isSettingsOpenProvider: () -> Boolean,
+    onOpenSettings: () -> Unit,
+    onOpenSlotPicker: (HomeSlotGroup, Int) -> Unit,
+    onLaunchApp: (AppInfo) -> Unit,
+    onToggleHeroCardMode: () -> Unit,
+    onSelectArtworkPreset: (HeroArtworkPreset) -> Unit,
+    onCheckArtworkRotation: () -> Unit,
+    onToggleGreetingCardMode: () -> Unit,
+    onSaveGreetingName: (String) -> Unit,
+    onRequestUsageAccess: () -> Unit,
+    onOpenScreenTimeDashboard: () -> Unit,
+    onOpenMediaAccessSettings: () -> Unit,
+    onMusicPrevious: () -> Unit,
+    onMusicPlayPause: () -> Unit,
+    onMusicNext: () -> Unit,
+    onMusicSeekTo: (Long) -> Unit,
+    onMusicSeekingChange: (Boolean) -> Unit,
+    onOpenBatterySettings: () -> Unit,
+    onRequestDefaultLauncher: () -> Unit,
+    onClearStatusMessage: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(homeDragModifier),
+    ) {
+        HorizontalPager(
+            state = pagerState,
+            userScrollEnabled = userScrollEnabled,
+            beyondViewportPageCount = 0,
+            key = { page -> pages[page].name },
+            modifier = Modifier.fillMaxSize(),
+        ) { page ->
+            when (pages[page]) {
+                HomePageSlot.LEFT_SCREEN_TIME -> {
+                    LeftScreenTimePageHost(
+                        leftPageStateFlow = leftPageScreenTimeStateFlow,
+                        onRequestPermission = onRequestUsageAccess,
+                    )
+                }
+                HomePageSlot.PRIMARY_HOME -> {
+                    HomeSurface(
+                        homeUiStateFlow = homeUiStateFlow,
+                        heroCardUiStateFlow = heroCardUiStateFlow,
+                        screenTimeStateFlow = screenTimeStateFlow,
+                        isDrawerActiveProvider = isDrawerActiveProvider,
+                        isSettingsOpenProvider = isSettingsOpenProvider,
+                        onOpenSettings = onOpenSettings,
+                        onOpenSlotPicker = onOpenSlotPicker,
+                        onLaunchApp = onLaunchApp,
+                        onToggleHeroCardMode = onToggleHeroCardMode,
+                        onSelectArtworkPreset = onSelectArtworkPreset,
+                        onCheckArtworkRotation = onCheckArtworkRotation,
+                        onToggleGreetingCardMode = onToggleGreetingCardMode,
+                        onSaveGreetingName = onSaveGreetingName,
+                        onRequestUsageAccess = onRequestUsageAccess,
+                        onOpenScreenTimeDashboard = onOpenScreenTimeDashboard,
+                        onOpenBatterySettings = onOpenBatterySettings,
+                        onRequestDefaultLauncher = onRequestDefaultLauncher,
+                        onClearStatusMessage = onClearStatusMessage,
+                    )
+                }
+                HomePageSlot.RIGHT_MUSIC_PLAYER -> {
+                    val isPageVisible = !isOverlayActive && (
+                        pagerState.currentPage == page ||
+                            (pagerState.isScrollInProgress && pagerState.targetPage == page)
+                        )
+                    RightMusicPlayerPageHost(
+                        musicPlaybackStateFlow = musicPlaybackStateFlow,
+                        musicDynamicColorEnabledFlow = musicDynamicColorEnabledFlow,
+                        isPageVisible = isPageVisible,
+                        onPrevious = onMusicPrevious,
+                        onPlayPause = onMusicPlayPause,
+                        onNext = onMusicNext,
+                        onSeekTo = onMusicSeekTo,
+                        onSeekingChange = onMusicSeekingChange,
+                        onRequestPermission = onOpenMediaAccessSettings,
+                    )
+                }
+            }
+        }
+
+        if (pages.size > 1) {
+            HomePageIndicator(
+                pageCount = pages.size,
+                currentPage = pagerState.currentPage,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomePageIndicator(
+    pageCount: Int,
+    currentPage: Int,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalMLauncherPalette.current
+
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        for (index in 0 until pageCount) {
+            val selected = index == currentPage
+            val width by animateDpAsState(
+                targetValue = if (selected) 16.dp else 5.dp,
+                animationSpec = tween(durationMillis = 180),
+                label = "page_indicator_width",
+            )
+            Box(
+                modifier = Modifier
+                    .width(width)
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (selected) {
+                            palette.textPrimary.copy(alpha = 0.84f)
+                        } else {
+                            palette.textPrimary.copy(alpha = 0.30f)
+                        },
+                    ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LeftScreenTimePageHost(
+    leftPageStateFlow: StateFlow<LeftPageScreenTimeState>,
+    onRequestPermission: () -> Unit,
+) {
+    val state by leftPageStateFlow.collectAsStateWithLifecycle()
+
+    LeftScreenTimePage(
+        state = state,
+        onRequestPermission = onRequestPermission,
+    )
+}
+
+@Composable
+private fun RightMusicPlayerPageHost(
+    musicPlaybackStateFlow: StateFlow<MusicPlaybackState>,
+    musicDynamicColorEnabledFlow: StateFlow<Boolean>,
+    isPageVisible: Boolean,
+    onPrevious: () -> Unit,
+    onPlayPause: () -> Unit,
+    onNext: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onSeekingChange: (Boolean) -> Unit,
+    onRequestPermission: () -> Unit,
+) {
+    val state by musicPlaybackStateFlow.collectAsStateWithLifecycle()
+    val dynamicColorEnabled by musicDynamicColorEnabledFlow.collectAsStateWithLifecycle()
+
+    RightMusicPlayerPage(
+        state = state,
+        isPageVisible = isPageVisible,
+        dynamicColorEnabled = dynamicColorEnabled,
+        onPrevious = onPrevious,
+        onPlayPause = onPlayPause,
+        onNext = onNext,
+        onSeekTo = onSeekTo,
+        onSeekingChange = onSeekingChange,
+        onRequestPermission = onRequestPermission,
+    )
 }
 
 @Composable
@@ -239,7 +527,6 @@ private fun HomeSurface(
     homeUiStateFlow: StateFlow<HomeUiState>,
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     screenTimeStateFlow: StateFlow<ScreenTimeState>,
-    homeDragModifier: Modifier,
     isDrawerActiveProvider: () -> Boolean,
     isSettingsOpenProvider: () -> Boolean,
     onOpenSettings: () -> Unit,
@@ -279,7 +566,6 @@ private fun HomeSurface(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .then(homeDragModifier)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onLongPress = {
@@ -338,7 +624,7 @@ private fun HomeSurface(
                             .weight(0.74f),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        if (HomeWidgetId.SCREEN_TIME !in hiddenWidgets) {
+                        if (uiState.screenTimeEnabled && HomeWidgetId.SCREEN_TIME !in hiddenWidgets) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth(0.48f)
@@ -552,6 +838,7 @@ private fun DrawerSheetHost(
     onSearchQueryChange: (String) -> Unit,
     onAppSelectedInSheet: (AppInfo) -> Unit,
     onOpenAppInfo: (AppInfo) -> Unit,
+    onBackWhenDrawerClosed: () -> Unit = {},
 ) {
     val drawerState by drawerUiStateFlow.collectAsStateWithLifecycle()
     val density = LocalDensity.current
@@ -588,7 +875,7 @@ private fun DrawerSheetHost(
                     onCloseAppSheet()
                 }
             }
-            DrawerSettleMath.BackAction.NONE -> Unit
+            DrawerSettleMath.BackAction.NONE -> onBackWhenDrawerClosed()
         }
     }
 
@@ -627,6 +914,11 @@ private fun SettingsHost(
     heroCardUiStateFlow: StateFlow<HeroCardUiState>,
     themeUiStateFlow: StateFlow<ThemeUiState>,
     wallpaperBlurDpFlow: StateFlow<Float>,
+    screenTimeEnabledFlow: StateFlow<Boolean>,
+    showScreenTimeOnLeftPageFlow: StateFlow<Boolean>,
+    musicPlayerEnabledFlow: StateFlow<Boolean>,
+    musicDynamicColorEnabledFlow: StateFlow<Boolean>,
+    hasMediaAccessFlow: StateFlow<Boolean>,
     isSettingsOpenFlow: StateFlow<Boolean>,
     onSelectTheme: (LauncherThemeMode) -> Unit,
     onSetWidgetVisibility: (HomeWidgetId, Boolean) -> Unit,
@@ -634,6 +926,11 @@ private fun SettingsHost(
     onArtworkBlurChange: (Float) -> Unit,
     onDynamicArtworkEnabledChange: (Boolean) -> Unit,
     onArtworkIntervalMinutesChange: (Int) -> Unit,
+    onScreenTimeEnabledChange: (Boolean) -> Unit,
+    onShowScreenTimeOnLeftPageChange: (Boolean) -> Unit,
+    onMusicPlayerEnabledChange: (Boolean) -> Unit,
+    onMusicDynamicColorEnabledChange: (Boolean) -> Unit,
+    onOpenMediaAccessSettings: () -> Unit,
     onClose: () -> Unit,
 ) {
     val isSettingsOpen by isSettingsOpenFlow.collectAsStateWithLifecycle()
@@ -647,6 +944,11 @@ private fun SettingsHost(
         val heroState by heroCardUiStateFlow.collectAsStateWithLifecycle()
         val themeState by themeUiStateFlow.collectAsStateWithLifecycle()
         val wallpaperBlurDp by wallpaperBlurDpFlow.collectAsStateWithLifecycle()
+        val screenTimeEnabled by screenTimeEnabledFlow.collectAsStateWithLifecycle()
+        val showScreenTimeOnLeftPage by showScreenTimeOnLeftPageFlow.collectAsStateWithLifecycle()
+        val musicPlayerEnabled by musicPlayerEnabledFlow.collectAsStateWithLifecycle()
+        val musicDynamicColorEnabled by musicDynamicColorEnabledFlow.collectAsStateWithLifecycle()
+        val hasMediaAccess by hasMediaAccessFlow.collectAsStateWithLifecycle()
 
         SettingsScreen(
             selectedTheme = themeState.themeMode,
@@ -656,12 +958,22 @@ private fun SettingsHost(
             artworkBlurDp = heroState.artworkBlurDp,
             dynamicArtworkEnabled = heroState.dynamicArtworkEnabled,
             artworkIntervalMinutes = heroState.artworkIntervalMinutes,
+            screenTimeEnabled = screenTimeEnabled,
+            showScreenTimeOnLeftPage = showScreenTimeOnLeftPage,
+            musicPlayerEnabled = musicPlayerEnabled,
+            musicDynamicColorEnabled = musicDynamicColorEnabled,
+            hasMediaAccess = hasMediaAccess,
             onSelectTheme = onSelectTheme,
             onSetWidgetVisibility = onSetWidgetVisibility,
             onWallpaperBlurChange = onWallpaperBlurChange,
             onArtworkBlurChange = onArtworkBlurChange,
             onDynamicArtworkEnabledChange = onDynamicArtworkEnabledChange,
             onArtworkIntervalMinutesChange = onArtworkIntervalMinutesChange,
+            onScreenTimeEnabledChange = onScreenTimeEnabledChange,
+            onShowScreenTimeOnLeftPageChange = onShowScreenTimeOnLeftPageChange,
+            onMusicPlayerEnabledChange = onMusicPlayerEnabledChange,
+            onMusicDynamicColorEnabledChange = onMusicDynamicColorEnabledChange,
+            onOpenMediaAccessSettings = onOpenMediaAccessSettings,
             onClose = onClose,
         )
     }
